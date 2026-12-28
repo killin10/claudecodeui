@@ -10,7 +10,7 @@ import type {
   RefObject,
   TouchEvent,
 } from 'react';
-import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
+import { Bell, MessageCircleQuestion, EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
@@ -61,6 +61,7 @@ type ChatComposerProps = {
   ) => void;
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   activity: SessionActivity | null;
+  taskUpdates?: { count: number; hasQuestion: boolean; onView: () => void };
   isLoading: boolean;
   onAbortSession: () => void;
   /** Whether the viewed session can currently be interrupted; threaded to the send menu's Stop row, which otherwise looks actionable while `onAbortSession` already no-ops. Defaults to true so existing callers and tests, which never had a non-interruptible turn, keep working. */
@@ -156,6 +157,7 @@ export default function ChatComposer({
   handlePermissionDecision,
   handleGrantToolPermission,
   activity,
+  taskUpdates,
   isLoading,
   onAbortSession,
   canAbortSession = true,
@@ -318,11 +320,36 @@ export default function ChatComposer({
     <div className={`chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6 ${
       hasPendingPermissions ? 'max-h-[max(8rem,calc(100dvh-var(--keyboard-height,0px)-8rem))] overflow-y-auto overscroll-contain' : ''
     }`}>
+      {taskUpdates && (
+        <div role="status" className="flex min-w-0 justify-center px-1 py-1.5">
+          <button
+            type="button"
+            onClick={taskUpdates.onView}
+            className={`flex min-h-8 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-sm transition-colors ${
+              taskUpdates.hasQuestion
+                ? 'border-amber-400/60 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900'
+                : 'border-border bg-card text-foreground hover:bg-accent'
+            }`}
+          >
+            {taskUpdates.hasQuestion
+              ? <MessageCircleQuestion className="h-4 w-4 shrink-0" aria-hidden />
+              : <Bell className="h-4 w-4 shrink-0 text-primary" aria-hidden />}
+            <span className="min-w-0 break-words">
+              {t('input.taskUpdates', { count: taskUpdates.count })}
+              {taskUpdates.hasQuestion && <strong> · {t('input.taskQuestion')}</strong>}
+            </span>
+            <span className="shrink-0 underline underline-offset-2">{t('input.viewUpdates')}</span>
+          </button>
+        </div>
+      )}
+
       {!hasPendingPermissions && (
         // The outer box is inset by the shell's horizontal padding so it matches the
         // shell's content box. The input below takes its percentage width from that
         // content box, so the tabs line up with the input's edges at every pane width.
-        <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
+        <div className={`pointer-events-none z-10 translate-y-px bg-transparent ${
+          taskUpdates ? 'relative' : 'absolute inset-x-2 bottom-full sm:inset-x-4'
+        }`}>
           <div className="chat-content-width mx-auto">
             <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
           </div>

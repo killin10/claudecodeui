@@ -7,6 +7,7 @@ import { api } from '@/shared/api';
 import type { MarkSessionIdle, SessionActivityMap,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
+import { useDeferredHostEvents } from '@/modules/chat/hooks/useDeferredHostEvents';
 import { useTranscriptReadingPosition } from '@/modules/chat/hooks/useTranscriptReadingPosition';
 import { useSessionHistoryPolling } from '@/modules/chat/hooks/useSessionHistoryPolling';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
@@ -199,10 +200,7 @@ export function useChatSessionState({
   const { t } = useTranslation('chat');
   // An independent observer owns a native session but never selects a workspace project.
   const canViewHistory = observer || Boolean(selectedProject);
-  // A brand-new native session may already have a host transcript. Prepending older pages
-  // must not follow the bottom; only a changed tail participates in auto-scroll.
-  const host = useContext(ChatHostExtensionContext);
-  const hostTailId = host?.timelineEvents?.at(-1)?.hostEvent?.id;
+  const hostExtension = useContext(ChatHostExtensionContext);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
   // Only the session whose first page actually settled may own reading-position writes.
   const [historyLoad, setHistoryLoad] = useState<{ id: string; loading: boolean } | null>(null);
@@ -504,13 +502,18 @@ export function useChatSessionState({
     }
   }, [canViewHistory, selectedSession, sessionStore]);
 
+  const { host, pending, reveal } = useDeferredHostEvents(
+    observer ? undefined : hostExtension, activeSessionId, isProcessing, chatMessages, scrollContainerRef,
+  );
+  // Paging or a deferred notification must not trigger follow until the visible tail changes.
+  const hostTailId = host?.timelineEvents?.at(-1)?.hostEvent?.id;
   const { pending: pendingReading, userInput, upwardFrom, record, reset, jump } = useTranscriptReadingPosition({
     observer,
     sessionId: observer ? undefined : selectedSession?.id,
     active: isActive,
     ready: observer || Boolean(historyLoad && !historyLoad.loading && historyLoad.id === selectedSession?.id
       && (!routeSessionId || routeSessionId === historyLoad.id)),
-    host: observer ? undefined : host,
+    host,
     containerRef: scrollContainerRef,
     messages: chatMessages,
     visibleCount: visibleMessageCount,
@@ -1233,12 +1236,13 @@ export function useChatSessionState({
   // the bottom of the view until the next row arrived. `chatMessages` changes
   // identity only when the transcript's data does, which is the signal here.
   //
+  // A new or wrapping pill also resizes the pane, even between stream ticks.
   // Pin before paint, unless another writer claimed the view during this commit.
   useLayoutEffect(() => {
     if (!isActive || isUserScrolledUp || pendingReading.current || !chatMessages.length) return;
     if (isLoadingMoreRef.current || pendingScrollRestoreRef.current) return;
     scrollToBottom();
-  }, [chatMessages, isActive, isUserScrolledUp, pendingReading, scrollToBottom]);
+  }, [chatMessages, isActive, isUserScrolledUp, pending?.count, pending?.hasQuestion, pendingReading, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -1410,6 +1414,15 @@ export function useChatSessionState({
 
   return {
     chatMessages,
+    timelineEvents: host?.timelineEvents,
+    taskUpdates: pending && {
+      ...pending,
+      onView: () => {
+        // Claim the viewport before the next streaming tick can cancel the smooth scroll.
+        jump();
+        reveal();
+      },
+    },
     addMessage,
     sessionActivity,
     isProcessing,

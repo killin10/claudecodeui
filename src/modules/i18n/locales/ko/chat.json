@@ -147,6 +147,9 @@
     "clickToChangeMode": "클릭하여 권한 모드 변경 (또는 입력창에서 Tab)",
     "showAllCommands": "모든 명령어 보기",
     "clearInput": "입력 지우기",
+    "taskUpdates": "작업 업데이트 {{count}}건",
+    "taskQuestion": "답변 필요",
+    "viewUpdates": "보기",
     "scrollToBottom": "맨 아래로 스크롤",
     "queue": {
       "sendNext": "다음 메시지 대기열에 추가",

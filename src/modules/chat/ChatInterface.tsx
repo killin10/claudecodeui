@@ -136,6 +136,8 @@ function ChatInterface({
 
   const {
     chatMessages,
+    timelineEvents,
+    taskUpdates,
     addMessage,
     sessionActivity,
     isProcessing,
@@ -615,10 +617,9 @@ function ChatInterface({
     }
   }, [provider, selectProviderEffort]);
 
-  // Mirrors ChatComposer's own visibility check so the message pane can
-  // reserve enough bottom space to keep the floating status tab from
-  // overlapping the last message.
-  const hasActivityIndicator = Boolean(sessionActivity && pendingPermissionRequests.length === 0);
+  // With a task pill the activity tab is in flow. Reserve transcript
+  // space only when the tab floats above the composer.
+  const hasActivityIndicator = Boolean(sessionActivity && !taskUpdates && pendingPermissionRequests.length === 0);
 
   const selectedProviderLabel =
     t(`messageTypes.${provider}`, {
@@ -627,6 +628,7 @@ function ChatInterface({
 
   const { timeline, renderHostEvent, applyQuotePrefix, replaceReference } = useChatHostIntegration({
     visibleMessages,
+    timelineEvents,
     chatMessages,
     hasMoreMessages,
     allMessagesLoaded,
@@ -749,6 +751,7 @@ function ChatInterface({
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}
           activity={sessionActivity}
+          taskUpdates={taskUpdates}
           isLoading={isProcessing}
           onAbortSession={handleAbortSession}
           canAbortSession={canAbortSession}

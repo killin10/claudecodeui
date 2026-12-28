@@ -3,12 +3,13 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 
 import { ChatHostExtensionContext } from '@/modules/chat/context/ChatHostExtensionContext';
 import { mergeHostTimelineEvents } from '@/modules/chat/utils/hostTimelineMerge';
-import { findRenderedMessageElement, highlightTranscriptTarget, transcriptRowKeys } from '@/shared/utils';
+import { findRenderedMessageElement, highlightTranscriptTarget, isChatTurnStart, transcriptRowKeys } from '@/shared/utils';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import type { ChatExecutionOverride, ChatMessage } from '@/shared/types';
 
 type UseChatHostIntegrationParams = {
   visibleMessages: ChatMessage[];
+  timelineEvents?: ChatMessage[];
   chatMessages: ChatMessage[];
   hasMoreMessages: boolean;
   allMessagesLoaded: boolean;
@@ -44,6 +45,7 @@ export function useChatHostExecution(): ChatExecutionOverride | undefined {
  */
 export function useChatHostIntegration({
   visibleMessages,
+  timelineEvents,
   chatMessages,
   hasMoreMessages,
   allMessagesLoaded,
@@ -98,19 +100,33 @@ export function useChatHostIntegration({
   if (hostExtension && historySettled && !hydrated) setHydrated(true);
   const waitingForHistory = isLoadingSessionMessages || (historySettled === false && !hydrated);
   const hostTimelineEvents = activeTimelineAnchorId && waitingForHistory
-    ? undefined : hostExtension?.timelineEvents;
+    ? undefined : timelineEvents ?? hostExtension?.timelineEvents;
   const visibleCount = visibleMessages?.length ?? 0;
   const hasHiddenEarlierMessages = Boolean(hasMoreMessages && !allMessagesLoaded)
     || (chatMessages?.length ?? 0) > visibleCount;
 
   const { timeline, needsOlderHistoryForAnchor } = useMemo(
-    () => mergeHostTimelineEvents({
-      visibleMessages: visibleMessages ?? [],
-      hostTimelineEvents,
-      hasHiddenEarlierMessages,
-      targetAnchorId: activeTimelineAnchorId,
-    }),
-    [activeTimelineAnchorId, hasHiddenEarlierMessages, hostTimelineEvents, visibleMessages],
+    () => {
+      // A long streaming answer can outgrow the local display window.
+      // Its cards still belong below it even when its user row scrolls out.
+      let firstTurnStart: ChatMessage | undefined;
+      if (hostTimelineEvents?.length && visibleCount && !isChatTurnStart(visibleMessages[0])) {
+        const cut = chatMessages.length - visibleCount;
+        if (cut > 0 && chatMessages[cut] === visibleMessages[0]) {
+          let i = cut - 1;
+          while (i > 0 && !isChatTurnStart(chatMessages[i])) i--;
+          firstTurnStart = chatMessages[i];
+        }
+      }
+      return mergeHostTimelineEvents({
+        visibleMessages: visibleMessages ?? [],
+        firstTurnStart,
+        hostTimelineEvents,
+        hasHiddenEarlierMessages,
+        targetAnchorId: activeTimelineAnchorId,
+      });
+    },
+    [activeTimelineAnchorId, chatMessages, hasHiddenEarlierMessages, hostTimelineEvents, visibleCount, visibleMessages],
   );
 
   // Resolve by the same stable row keys as transcript search. A streaming tail

@@ -164,6 +164,9 @@
     "clickToChangeMode": "Clique para alterar modo de permissão (ou pressione Tab na entrada)",
     "showAllCommands": "Mostrar todos os comandos",
     "clearInput": "Limpar entrada",
+    "taskUpdates": "Atualizações de tarefas: {{count}}",
+    "taskQuestion": "Aguarda resposta",
+    "viewUpdates": "Ver",
     "scrollToBottom": "Rolar para o final",
     "queue": {
       "sendNext": "Enfileirar próxima mensagem",

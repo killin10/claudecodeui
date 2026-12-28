@@ -10,10 +10,14 @@ import { RozPage } from '@/modules/roz/RozPage';
 import { useRozSession } from '@/modules/roz/hooks/useRozSession';
 import { api } from '@/shared/api';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
-import { SessionProtectionProvider } from '@/shared/context/SessionProtectionContext';
+import { SessionProtectionProvider, useSessionProtectionActions } from '@/shared/context/SessionProtectionContext';
 
 vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
-const subscribe = () => () => {};
+const listeners = new Set<(event: { kind: string }) => void>();
+const subscribe = (listener: (event: { kind: string }) => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
 vi.mock('@/shared/context/WebSocketContext', () => ({
   useWebSocket: () => ({ subscribe, isConnected: true }),
   useOptionalWebSocket: () => ({ subscribe, isConnected: true }),
@@ -46,11 +50,15 @@ function AnchorProbe() {
 
 function Workspace({ mobile }: { mobile: boolean }) {
   const { pathname, hash } = useLocation();
+  const { markSessionProcessing, markSessionIdle } = useSessionProtectionActions();
   const main = pathname === '/roz';
   const roz = useRozSession(main, subscribe);
   // Preserve the workspace tab while the task route keeps the same session mounted.
   const [tab, setTab] = useState('chat');
   return <>
+    <button onClick={() => markSessionProcessing('main')}>Start response</button>
+    <button onClick={() => markSessionIdle('main')}>Finish response</button>
+    <Link to="/roz#roz-event-41">Open question</Link>
     <Link to="/roz/tasks/task-30">Leave</Link>
     <Link to="/roz">Return</Link>
     <Link to="/roz#roz-event-30">Recent</Link>
@@ -91,8 +99,8 @@ beforeEach(() => {
   vi.spyOn(api.roz, 'followups').mockImplementation(async () => Response.json({ mode: 'manual', items: [] }));
 });
 afterEach(() => {
-  Element.prototype.scrollIntoView = originalScroll;
   vi.restoreAllMocks();
+  Element.prototype.scrollIntoView = originalScroll;
   vi.unstubAllGlobals();
 });
 
@@ -130,6 +138,60 @@ async function mount(mobile = false, path = '/roz', transcript = messages) {
   };
   return { pane, fullLoads, ready };
 }
+
+async function receive(id: number, kind = 'progress') {
+  vi.mocked(api.roz.events).mockResolvedValueOnce(Response.json([
+    { ...events[1], id, kind, task: 't' + id, title: 'Task ' + id, body: 'Update ' + id, time: start + id * 1000 },
+  ]));
+  await act(async () => { listeners.forEach(listener => listener({ kind: 'roz_task_event' })); });
+}
+
+it('holds only new cards, reveals a question smoothly without stopping, then flushes the next batch on idle', async () => {
+  const transcript = [...messages.slice(0, -1), {
+    ...messages[39], role: 'assistant', content: 'Reply in progress', timestamp: new Date(start + 43000).toISOString(),
+  }];
+  const { pane } = await mount(false, '/roz', transcript);
+  click('Start response');
+  await receive(40);
+  expect(screen.queryByText('Update 40')).toBeNull();
+  expect(screen.getByText('Question 30')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+  await receive(41, 'question');
+  expect(screen.queryByText('Update 41')).toBeNull();
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  const sent = send.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: /Task updates: 2.*Needs your reply/ }));
+  expect(screen.getByText('Update 40')).toBeTruthy();
+  expect(screen.getByText('Update 41')).toBeTruthy();
+  const reply = pane.querySelector('[data-message-key="assistant:m39"]')!;
+  expect(reply.compareDocumentPosition(document.getElementById('roz-event-40')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(centers.at(-1)).toBe('roz-event-41');
+  expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+  expect(send.mock.calls.length).toBe(sent);
+  expect(screen.queryByRole('button', { name: /Task updates:/ })).toBeNull();
+  await receive(42);
+  expect(screen.queryByText('Update 42')).toBeNull();
+  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+  click('Finish response');
+  expect(screen.getByText('Update 42')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Task updates:/ })).toBeNull();
+  expect([...pane.querySelectorAll('[data-quote-host]')].map(row => row.id))
+    .toEqual(['roz-event-30', 'roz-event-40', 'roz-event-41', 'roz-event-42']);
+});
+
+it('lets a deep link reveal a deferred question without consuming another pending card', async () => {
+  await mount();
+  click('Start response');
+  await receive(40);
+  await receive(41, 'question');
+  click('Open question');
+  await screen.findByText('Update 41');
+  expect(centers).toEqual(['roz-event-41']);
+  expect(screen.queryByText('Update 40')).toBeNull();
+  click('Return');
+  expect(screen.getByText('Update 41')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Task updates: 1/ })).toBeTruthy();
+});
 
 it('waits for mobile chat visibility, then centers once per navigation, not per tab change', async () => {
   const { pane, ready, fullLoads } = await mount(true);

@@ -210,6 +210,9 @@
     "clickToChangeMode": "Click to change permission mode (or press Tab in input)",
     "showAllCommands": "Show all commands",
     "clearInput": "Clear input",
+    "taskUpdates": "Task updates: {{count}}",
+    "taskQuestion": "Needs your reply",
+    "viewUpdates": "View",
     "scrollToBottom": "Scroll to bottom",
     "queue": {
       "sendNext": "Queue next message",

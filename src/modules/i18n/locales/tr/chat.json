@@ -181,6 +181,9 @@
     "clickToChangeMode": "İzin modunu değiştirmek için tıkla (veya girdide Tab tuşuna bas)",
     "showAllCommands": "Tüm komutları göster",
     "clearInput": "Girdiyi temizle",
+    "taskUpdates": "Görev güncellemeleri: {{count}}",
+    "taskQuestion": "Yanıt bekleniyor",
+    "viewUpdates": "Görüntüle",
     "scrollToBottom": "En alta git",
     "queue": {
       "sendNext": "Sonraki mesajı sıraya al",

@@ -153,6 +153,9 @@
     "clickToChangeMode": "Нажмите для смены режима разрешений (или нажмите Tab в поле ввода)",
     "showAllCommands": "Показать все команды",
     "clearInput": "Очистить ввод",
+    "taskUpdates": "Обновления задач: {{count}}",
+    "taskQuestion": "Нужен ответ",
+    "viewUpdates": "Открыть",
     "scrollToBottom": "Прокрутить вниз",
     "queue": {
       "append": "Добавить к сообщению в очереди",

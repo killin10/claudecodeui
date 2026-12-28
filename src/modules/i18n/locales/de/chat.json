@@ -141,6 +141,9 @@
     "clickToChangeMode": "Klicken, um den Berechtigungsmodus zu ändern (oder Tab in der Eingabe drücken)",
     "showAllCommands": "Alle Befehle anzeigen",
     "clearInput": "Eingabe leeren",
+    "taskUpdates": "Aufgabenupdates: {{count}}",
+    "taskQuestion": "Antwort nötig",
+    "viewUpdates": "Ansehen",
     "scrollToBottom": "Nach unten scrollen",
     "queue": {
       "append": "An Nachricht in der Warteschlange anhängen",

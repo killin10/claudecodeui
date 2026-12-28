@@ -135,6 +135,9 @@
     "clickToChangeMode": "點擊變更權限模式（或在輸入框中按 Tab）",
     "showAllCommands": "顯示所有指令",
     "clearInput": "清空輸入",
+    "taskUpdates": "收到 {{count}} 則任務更新",
+    "taskQuestion": "待確認",
+    "viewUpdates": "查看",
     "scrollToBottom": "捲動到底部",
     "queue": {
       "append": "加入排隊訊息",

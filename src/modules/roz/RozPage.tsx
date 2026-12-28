@@ -131,6 +131,8 @@ function RozChatHostBridge({
       hostEvent: {
         id: String(event.id),
         anchorId: rozEventAnchorId(event.id),
+        notification: event.kind === 'system' || event.deleted ? undefined
+          : event.kind === 'question' && latestByTask.get(event.task) === event.id ? 'question' : 'update',
         authorLabel: displayName,
         data: event,
       },
@@ -147,7 +149,7 @@ function RozChatHostBridge({
     // Both feeds use the same durable entry ids (also ordered for migrated rows
     // whose original wall-clock timestamps were not retained).
     return rows.sort((a, b) => Number(a.hostEvent!.id) - Number(b.hostEvent!.id));
-  }, [archive, events, hash, displayName, revealedArchive]);
+  }, [archive, events, hash, displayName, latestByTask, revealedArchive]);
   const pendingComposerTransform = useMemo(() => {
     const replyEventId = parseRozReplyEventId(hash || window.location.hash);
     if (replyEventId === null) {
@@ -229,6 +231,7 @@ function RozChatHostBridge({
         </div>
       ),
       timelineEvents,
+      timelineEventCursor: loaded ? events.at(-1)?.id ?? 0 : undefined,
       // A hidden chat cannot load older history, but the host would still mark the anchor handled.
       timelineNavigationKey: key,
       activeTimelineAnchorId: chatVisible ? messageJump?.anchorId ?? activeTimelineAnchorId : null,
@@ -248,6 +251,7 @@ function RozChatHostBridge({
       threadId,
       onBottom,
       unreadThrough,
+      events,
       loaded,
       quote,
       clearQuote,

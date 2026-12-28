@@ -1,14 +1,5 @@
 import type { ChatMessage } from '@/shared/types';
-
-function readTimestampMs(value: unknown): number | null {
-  if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim()) {
-    const ms = new Date(value).getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-}
+import { isChatTurnStart, readTimestampMs } from '@/shared/utils';
 
 /**
  * Interleaves host-supplied timeline events (e.g. Roz task cards)
@@ -21,6 +12,8 @@ function readTimestampMs(value: unknown): number | null {
  */
 export function mergeHostTimelineEvents(input: {
   visibleMessages: ChatMessage[];
+  /** Start of a turn clipped by the local display limit, if still cached. */
+  firstTurnStart?: ChatMessage;
   hostTimelineEvents?: ChatMessage[];
   hasHiddenEarlierMessages: boolean;
   targetAnchorId?: string | null;
@@ -33,8 +26,8 @@ export function mergeHostTimelineEvents(input: {
     return { timeline: visibleMessages, needsOlderHistoryForAnchor: false };
   }
 
-  let oldestVisibleTime: number | null = null;
-  if (hasHiddenEarlierMessages && visibleMessages.length > 0) {
+  let oldestVisibleTime = hasHiddenEarlierMessages ? readTimestampMs(input.firstTurnStart?.timestamp) : null;
+  if (hasHiddenEarlierMessages && oldestVisibleTime === null) {
     for (const message of visibleMessages) {
       const time = readTimestampMs(message.timestamp);
       if (time !== null) {
@@ -64,15 +57,49 @@ export function mergeHostTimelineEvents(input: {
 
   const rows: ChatMessage[] = [];
   let index = 0;
-  for (const message of visibleMessages) {
-    const messageTime = readTimestampMs(message.timestamp) ?? Number.POSITIVE_INFINITY;
-    while (index < eligibleEvents.length && (readTimestampMs(eligibleEvents[index].timestamp) ?? 0) <= messageTime) {
-      rows.push(eligibleEvents[index++]);
+  // Look ahead past undated entries only once, even across many turns.
+  let probe = 0;
+  // Roz also interleaves archived conversation rows (null payload) with
+  // cards in durable id order. Keep each archived reply together as well.
+  function appendBefore(boundary: number) {
+    let inArchive = false;
+    const pending: ChatMessage[] = [];
+    // An undated card follows the next dated entry's placement, or stays
+    // at the tail. Never send a newly released card to the epoch.
+    let end = index;
+    for (; probe < eligibleEvents.length; probe++) {
+      const time = readTimestampMs(eligibleEvents[probe].timestamp);
+      if (time === null) continue;
+      if (time >= boundary) break;
+      end = probe + 1;
+    }
+    if (boundary === Infinity) end = eligibleEvents.length;
+    while (index < end) {
+      const row = eligibleEvents[index++];
+      if (row.hostEvent?.data === null) {
+        if (isChatTurnStart(row)) {
+          for (const card of pending) rows.push(card);
+          pending.length = 0;
+        }
+        inArchive = true;
+      } else if (inArchive) {
+        pending.push(row);
+        continue;
+      }
+      rows.push(row);
+    }
+    for (const card of pending) rows.push(card);
+  }
+
+  // Only the next user can close a turn. A leading assistant segment is
+  // one turn too. Equal timestamps belong to the turn starting there.
+  for (const [i, message] of visibleMessages.entries()) {
+    if (i === 0 || isChatTurnStart(message)) {
+      const start = i === 0 ? input.firstTurnStart ?? message : message;
+      appendBefore(readTimestampMs(start.timestamp) ?? -Infinity);
     }
     rows.push(message);
   }
-  while (index < eligibleEvents.length) {
-    rows.push(eligibleEvents[index++]);
-  }
+  appendBefore(Infinity);
   return { timeline: rows, needsOlderHistoryForAnchor };
 }

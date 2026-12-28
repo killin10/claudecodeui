@@ -1501,6 +1501,7 @@ describe('roz UI', () => {
     assert.deepEqual(injected.hostEvent, {
       id: '77',
       anchorId: 'roz-event-77',
+      notification: 'question',
       authorLabel: 'roz:title',
       data: taskEvent,
     });

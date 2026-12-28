@@ -141,6 +141,9 @@
     "clickToChangeMode": "Clicca per cambiare modalità permessi (o premi Tab nell'input)",
     "showAllCommands": "Mostra tutti i comandi",
     "clearInput": "Cancella input",
+    "taskUpdates": "Aggiornamenti attività: {{count}}",
+    "taskQuestion": "Risposta richiesta",
+    "viewUpdates": "Vedi",
     "scrollToBottom": "Scorri in basso",
     "queue": {
       "append": "Aggiungi al messaggio in coda",

@@ -192,6 +192,9 @@
     "clickToChangeMode": "クリックで権限モードを変更（または入力欄でTab）",
     "showAllCommands": "すべてのコマンドを表示",
     "clearInput": "入力をクリア",
+    "taskUpdates": "タスクの更新 {{count}} 件",
+    "taskQuestion": "要回答",
+    "viewUpdates": "表示",
     "scrollToBottom": "一番下へスクロール",
     "queue": {
       "sendNext": "次のメッセージをキューに追加",

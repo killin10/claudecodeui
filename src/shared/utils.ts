@@ -148,6 +148,22 @@ export function toChatFontFamilyCss(typed: string): string {
 
 //----------------- CHAT TRANSCRIPT ------------
 
+/** A /btw question is displayed as a user row but does not end the main reply. */
+export function isChatTurnStart(row: ChatMessage): boolean {
+  return row.type === 'user' && !row.sideQuestion;
+}
+
+/** Compare transcript and host times without treating an unknown time as the epoch. */
+export function readTimestampMs(value: unknown): number | null {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
 /**
  * Keys for both independently projected search results and lazy DOM rows.
  * Count duplicate ids from the tail, so clipping older history can't renumber

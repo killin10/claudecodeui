@@ -451,6 +451,8 @@ export type TranscriptReadingPosition = {
 type ChatHostTimelineEvent = {
   id: string;
   anchorId: string;
+  /** Only task notifications are eligible for deferral during a response. */
+  notification?: 'update' | 'question';
   /** Keep a located archive row visible without fetching unrelated native history. */
   revealed?: boolean;
   authorLabel?: string;
@@ -505,6 +507,8 @@ export type ChatHostExtension = {
   /** Opt-in logical composer identity for hosts whose native session can rotate. Queues remain session-bound. */
   draftScope?: string;
   timelineEvents?: ChatMessage[];
+  /** Highest numeric event id in the full feed, undefined until the first replay finishes. */
+  timelineEventCursor?: number;
   /** Optional anchor id from the host route (e.g. `roz-event-42`) that requires loading older history if currently clipped. */
   activeTimelineAnchorId?: string | null;
   /** Stable visit identity even when an event hash outlives its result callback. */
