@@ -2173,6 +2173,56 @@ describe('roz UI', () => {
     expect(row.getByRole('img', { name: 'common:status.completed' })).toBeTruthy();
   });
 
+  it.each([
+    ['running', 'executor', 'running'],
+    ['running', 'reviewer', 'reviewing'],
+    ['queued', null, 'queued'],
+  ] as const)('shows the current scheduled run instead of its last result: %s / %s', async (displayStatus, activeSessionRole, label) => {
+    const ui = renderList([{ ...cronTask, displayStatus, activeSessionRole, summary: 'Previous result' }]);
+    const row = await ui.findByRole('article');
+    expect(row.closest('section')?.dataset.group).toBe('scheduled');
+    expect(within(row).queryByText('Previous result')).toBeNull();
+    const running = displayStatus === 'running';
+    expect(row.querySelector(running ? '.lucide-activity.text-primary' : '.lucide-clock.text-muted-foreground')).toBeTruthy();
+    const state = within(row).getByText(label).parentElement!;
+    const dot = state.querySelector('span[aria-hidden="true"]');
+    expect(dot).toBeTruthy();
+    expect(dot?.classList.contains('motion-safe:animate-pulse')).toBe(running);
+    expect(state.classList.contains(running ? 'text-blue-700' : 'text-muted-foreground')).toBe(true);
+    expect(state.classList.contains('dark:text-blue-300')).toBe(running);
+  });
+
+  it('counts all active schedule states in the heading, excluding ordinary work and idle schedules', async () => {
+    const ui = renderList([
+      { ...listTask, id: 'ordinary' }, cronTask,
+      { ...cronTask, id: 'review', displayStatus: 'running', activeSessionRole: 'reviewer' },
+      { ...cronTask, id: 'queued', displayStatus: 'queued' },
+      { ...cronTask, id: 'awaiting', displayStatus: 'awaitingResult', nextCheck: 0 },
+      { ...cronTask, id: 'stopping', status: 'stopping', displayStatus: 'stopping' },
+      { ...cronTask, id: 'paused', status: 'paused', displayStatus: 'paused' },
+    ]);
+    const heading = await ui.findByRole('heading', { name: /scheduledTasks 6/ });
+    expect(heading.textContent).toContain('statusActive:4');
+    expect(ui.getByRole('heading', { name: 'inProgress 1' })).toBeTruthy();
+    expect(ui.getByRole('button', { name: 'scheduledTasks 6' })).toBeTruthy();
+  });
+
+  it('keeps idle schedule icons and last results without an active count', async () => {
+    const ui = renderList([
+      { ...cronTask, latestSessionRunState: 'succeeded', summary: 'Previous result' },
+      { ...cronTask, id: 'off', status: 'paused', displayStatus: 'paused', latestSessionRunState: 'failed' },
+    ]);
+    await ui.findByRole('heading', { name: 'scheduledTasks 2' });
+    const scheduled = ui.getByText('Previous result').closest('article')!;
+    expect(scheduled.querySelector('.lucide-clock.text-muted-foreground')).toBeTruthy();
+    expect(scheduled.querySelector('.lucide-circle-check')).toBeTruthy();
+    expect(within(scheduled).getByText('scheduled')).toBeTruthy();
+    const paused = ui.getByText('paused').closest('article')!;
+    expect(paused.querySelector('.lucide-circle-pause.text-muted-foreground')).toBeTruthy();
+    expect(paused.querySelector('.lucide-circle-alert')).toBeTruthy();
+    expect(within(paused).getByText('common:status.failed')).toBeTruthy();
+  });
+
   it('sorts paused schedules last and keeps legacy paused links accessible', async () => {
     const tasks = [{ ...cronTask, id: 'off', title: 'Off', displayStatus: 'paused', status: 'paused' } as const, cronTask];
     const ui = renderList(tasks);

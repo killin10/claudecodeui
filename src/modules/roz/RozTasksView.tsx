@@ -9,6 +9,7 @@ import { useRozTasks } from '@/modules/roz/hooks/useRozTasks';
 import { ActiveTaskGroup } from '@/modules/roz/ActiveTaskGroup';
 import { TaskDetailView } from '@/modules/roz/TaskDetailView';
 import { TaskListRow } from '@/modules/roz/TaskListRow';
+import { ROZ_TASK_STATES } from '@/shared/constants';
 import { rozLocales } from '@shared/i18n/roz';
 import { matchesTaskScope, taskDisplayStatus, taskListGroup } from '@shared/roz';
 import type { RozTaskListItem, RozTaskPage, RozTaskScope } from '@shared/roz';
@@ -189,9 +190,16 @@ function TaskList({ live, page, loading, loadMore, scope, refresh, query, setQue
       ) : groups.map(({ key, rows, label }) => {
         const collapsible = key === 'closed' && hasHistoryGroup;
         if (!rows.length && !collapsible) return null;
+        const activeSchedules = key === 'scheduled'
+          ? rows.filter(({ status }) => ROZ_TASK_STATES[status].group === 'active').length : 0;
         const heading = <>
-          <span>{t(label)}</span>
+          <span className={key === 'scheduled' ? 'truncate' : undefined}>{t(label)}</span>
           <span className="text-xs font-medium tabular-nums text-muted-foreground">{key === 'closed' ? counts.closed : rows.length}</span>
+          {activeSchedules > 0 && (
+            <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-blue-700 dark:text-blue-300">
+              · {t('statusActive', { count: activeSchedules })}
+            </span>
+          )}
         </>;
         if (key === 'active') {
           return <ActiveTaskGroup key={key} rows={rows} heading={heading} command={command} now={now} />;

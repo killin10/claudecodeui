@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { CircleAlert, CircleCheck, CirclePause, Clock, Reply } from 'lucide-react';
+import { CircleAlert, CircleCheck, Reply } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
@@ -84,31 +84,39 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
   const paused = status === 'paused';
-  const Icon = paused ? CirclePause : Clock;
+  const running = status === 'running';
+  const { icon: Icon, color } = ROZ_TASK_STATES[status];
   const state = task.latestSessionRunState;
   const failed = state === 'failed' || state === 'interrupted';
   const idle = paused || status === 'scheduled';
   const result = failed ? t(ROZ_TASK_STATUS_KEYS[state]) : preview || (state === 'succeeded' ? t('common:status.completed') : '—');
   return <>
     <div className="roz-schedule-name">
-      <Icon aria-hidden size={17} className="shrink-0 text-muted-foreground" />
+      <Icon aria-hidden size={17} className={`shrink-0 ${color}`} />
       <Link className="roz-hit" aria-label={task.title} to={rozTaskLink(task.id)}>
         <span dir="auto">{task.title}</span>
         <span className="roz-meta text-xs font-normal text-muted-foreground"><ExecutionMeta task={task} /></span>
       </Link>
       <TaskOrigin task={task} />
     </div>
-    <span className="flex min-w-0 items-center gap-2">
-      {idle && failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
-      {idle && state === 'succeeded' && <CircleCheck aria-hidden size={15} className={paused ? 'shrink-0' : 'shrink-0 text-emerald-700 dark:text-emerald-400'} />}
-      <span dir="auto" className="line-clamp-2">{idle ? result : t(ROZ_TASK_STATUS_KEYS[status])}</span>
-      {status === 'scheduled' && <span className="sr-only">{t('scheduled')}</span>}
-    </span>
+    {idle ? (
+      <span className="flex min-w-0 items-center gap-2">
+        {failed && <CircleAlert aria-hidden size={15} className="shrink-0 text-destructive" />}
+        {state === 'succeeded' && <CircleCheck aria-hidden size={15} className={paused ? 'shrink-0' : 'shrink-0 text-emerald-700 dark:text-emerald-400'} />}
+        <span dir="auto" className="line-clamp-2">{result}</span>
+        {status === 'scheduled' && <span className="sr-only">{t('scheduled')}</span>}
+      </span>
+    ) : (
+      <span className={`flex min-w-0 items-center gap-1.5 font-medium ${running ? 'text-blue-700 dark:text-blue-300' : 'text-muted-foreground'}`}>
+        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${running ? 'bg-current motion-safe:animate-pulse' : 'bg-blue-500/60 dark:bg-blue-400/60'}`} />
+        <span className="truncate"><TaskStateLabel task={task} /></span>
+      </span>
+    )}
     <NextRun task={task} now={now} />
   </>;
 }
 
-/** Active rows and topology nodes distinguish review and blocked work from ordinary runs. */
+/** Work rows, schedules and topology nodes distinguish review and blocked work from ordinary runs. */
 export function TaskStateLabel({ task }: { task: RozTaskListItem }) {
   const { t } = useTranslation('roz');
   const status = taskDisplayStatus(task);
