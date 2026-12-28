@@ -29,6 +29,7 @@ type RozChatRunner = (
   content: string,
   writer: ProviderRuntimeWriter,
   run: (writer: ProviderRuntimeWriter, execution: RozExecution) => Promise<unknown>,
+  reply?: unknown,
 ) => Promise<unknown>;
 
 /**
@@ -101,6 +102,7 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
     if (!session || !rozSession(session.session_id) || session.provider !== provider.id) {
       return Promise.reject(new Error('Roz session not found.'));
     }
+    const { followupReceipt, rozMessageReply, ...runtimeOptions } = options;
     return runChat(session.session_id, Number(writer.userId), command, writer, async (output, selection) => {
       if (provider.id !== selection.provider) throw new Error('Roz executor changed.');
       const owner = Number(writer.userId);
@@ -127,7 +129,6 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
       const model = selection.model || session.model;
       // The interactive run has committed its user message by this point. Echo
       // only the opaque receipt, not the text, and never forward it to a provider.
-      const { followupReceipt, ...runtimeOptions } = options;
       if (typeof followupReceipt === 'string' && /^[a-f0-9]{32}$/.test(followupReceipt)) {
         try {
           broadcastToConnectedClients(JSON.stringify({
@@ -150,7 +151,7 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
         ...createRuntimeContext(provider, scoped),
         resolveResumeModel: async () => model || undefined,
       });
-    });
+    }, rozMessageReply);
   };
 }
 

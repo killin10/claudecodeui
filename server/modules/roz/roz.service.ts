@@ -30,7 +30,7 @@ import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
 import { availableAuxiliary, validateConsolidationSettings, validateDigestSettings } from './roz-digest-settings.js';
 import { rozContext } from './roz-context-store.js';
-import { recordTaskEvent, referencedEvents, type taskContext } from './roz-events.js';
+import { recordTaskEvent, referencedEvents, type quotedMessage, type taskContext } from './roz-events.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { effectiveCwd, outputFileView, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { blockedWorktree, reopenWorktree } from './roz-worktree.js';
@@ -87,6 +87,7 @@ export type RozMainRunInput = RozRunInputBase & {
   interactive?: true;
   workingMemory?: Array<{ id: number; title: string; point: string }>;
   taskUpdates?: ReturnType<typeof taskContext>;
+  quotedMessage?: ReturnType<typeof quotedMessage>;
   quotedEvent?: ReturnType<typeof referencedEvents>[number];
   quotedEvents?: ReturnType<typeof referencedEvents>;
 };

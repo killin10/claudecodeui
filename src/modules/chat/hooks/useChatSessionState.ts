@@ -135,7 +135,7 @@ function chatMessageToNormalized(
     : typeof msg.timestamp === 'number'
       ? new Date(toServerTimeMs(msg.timestamp)).toISOString()
       : String(msg.timestamp);
-  const base = { id, sessionId, timestamp: ts, provider };
+  const base = { id, sessionId, timestamp: ts, provider, hostReference: msg.hostReference };
 
   if (msg.isToolUse) {
     return {

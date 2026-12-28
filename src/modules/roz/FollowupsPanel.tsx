@@ -1,12 +1,13 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, Clock3, CornerDownLeft, Link2, MessagesSquare, Pencil, X } from 'lucide-react';
+import { Bookmark, Check, Clock3, Ellipsis, Reply, CornerDownLeft, Link2, MessagesSquare, Pencil, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useThreads } from '@/modules/roz/context/ThreadContext';
 import { FollowupsContext as Context } from '@/modules/roz/context/FollowupsContext';
 import type { ChatMessage } from '@/shared/types';
+import { ActionMenu } from '@/shared/ui/ActionMenu';
 import { cn } from '@/shared/utils';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { useFollowups, type ReferenceState } from '@/modules/roz/hooks/useFollowups';
@@ -30,11 +31,13 @@ const FOOTER_ACTION =
   'inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] transition-colors disabled:opacity-50';
 const FOOTER_TONE = 'text-muted-foreground hover:bg-muted hover:text-foreground';
 
-function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMessage }) {
+type MessageActions = { message: ChatMessage; onReply?: (message: ChatMessage) => void; savedRef?: number };
+
+function SaveButton({ event, message, onReply, savedRef }: Partial<MessageActions> & { event?: RozTaskEvent }) {
   const state = useContext(Context);
   const { t } = useTranslation('roz');
   const threads = useThreads();
-  if (!state || threads?.threadId !== undefined) return null;
+  if (!state || (event && threads?.threadId !== undefined)) return null;
   const body = event?.body || message?.content?.trim();
   if (!body) return null;
   const nativeId = typeof message?.id === 'string' ? message.id : undefined;
@@ -42,44 +45,46 @@ function SaveButton({ event, message }: { event?: RozTaskEvent; message?: ChatMe
     ? String(event.id)
     : message?.hostEvent?.id || (nativeId ? state.resolved.get(nativeId)?.ref : undefined);
   const kind = event ? 'task_delivery' : 'main_message';
-  const existing = state.items.find((i) => i.anchor.kind === kind && i.anchor.ref === ref);
-  const sideLabel = t('threadOpen');
+  // Native history has no timeline ids. A display hint can restore a saved badge,
+  // but selecting a new source always uses the server's exact resolution.
+  const badgeRef = ref ?? (savedRef ? String(savedRef) : undefined);
+  const existing = state.items.find(i => i.anchor.kind === kind && i.anchor.ref === badgeRef);
   const label = t(existing ? 'followupSaved' : 'followupSave');
   const open = (ref: string) => threads?.open({ kind, ref });
+  const save = () => {
+    if (existing) state.show(existing.id);
+    else if (ref) state.capture({ kind, ref }, body, event?.title);
+    else if (message) void state.resolve(message.type, body, nativeId);
+  };
+  const side = () => {
+    if (ref) open(ref);
+    else if (state.mode === 'off') threads?.missing();
+    else if (message) void state.resolve(message.type, body, nativeId, undefined, open, threads?.missing);
+  };
+  const busy = !!existing && state.busy(existing);
   return <>
-    {state.active && <button
-      type="button"
-      data-quote-ignore="true"
-      title={label}
-      aria-label={label}
-      className={cn(FOOTER_ACTION, existing ? primaryTone : FOOTER_TONE)}
-      disabled={!!existing && state.busy(existing)}
-      onClick={() => {
-        if (existing) state.show(existing.id);
-        else if (ref) state.capture({ kind, ref }, body, event?.title);
-        else if (message) void state.resolve(message.type, body, nativeId);
-      }}
-    >
-      <Bookmark aria-hidden size={14} className={existing ? 'fill-current' : undefined} />
-      <span className="sr-only sm:not-sr-only">{label}</span>
+    {message?.type === 'assistant' && onReply && <button type="button" data-quote-ignore="true"
+      title={t('messageReply')} aria-label={t('messageReply')} className={cn(FOOTER_ACTION, FOOTER_TONE)}
+      onClick={() => onReply(message)}>
+      <Reply aria-hidden size={14} />
+      <span className="sr-only sm:not-sr-only">{t('messageReply')}</span>
     </button>}
-    <button type="button" data-quote-ignore="true" disabled={threads?.busy}
-      title={sideLabel}
-      aria-label={sideLabel}
-      className={cn('roz-open-side', FOOTER_ACTION, FOOTER_TONE)}
-      onClick={() => {
-        if (ref) open(ref);
-        else if (state.mode === 'off') threads?.missing();
-        else if (message) void state.resolve(message.type, body, nativeId, undefined, open, threads?.missing);
-      }}>
-      <MessagesSquare aria-hidden size={14} />
-      <span className="sr-only sm:not-sr-only">{sideLabel}</span>
-    </button>
+    {state.active && existing && <button type="button" title={label} aria-label={label} data-quote-ignore="true"
+      disabled={busy} className={cn(FOOTER_ACTION, primaryTone)} onClick={save}>
+      <Bookmark aria-hidden size={14} className="fill-current" />
+    </button>}
+    <ActionMenu className="roz-message-more shrink-0" variant="ghost" size="icon" icon={Ellipsis}
+      label={t('messageMore')} iconOnly portal portalWidth={212} focusOnPointerOpen
+      menuClassName="min-w-0 max-w-[calc(100vw-16px)]" triggerClassName={cn(FOOTER_ACTION, FOOTER_TONE, 'size-6')}
+      items={[
+        ...(state.active ? [{ key: 'followup', label, icon: Bookmark, disabled: busy, onSelect: save }] : []),
+        { key: 'side', label: t('threadOpen'), icon: MessagesSquare, disabled: threads?.busy, onSelect: side },
+      ]} />
   </>;
 }
 
 /** Used by RozPage for both conversation and task delivery footers. */
-export function MessageFollowup({ message }: { message: ChatMessage }) {
+export function MessageFollowup({ message, onReply, savedRef }: MessageActions) {
   // Only archived conversation turns have null data. Never resolve a task event as a main message.
   if (message.hostEvent && message.hostEvent.data !== null) {
     const event = message.hostEvent.data as RozTaskEvent | undefined;
@@ -97,7 +102,7 @@ export function MessageFollowup({ message }: { message: ChatMessage }) {
     String(message.id).startsWith('local_')
   )
     return null;
-  return <SaveButton message={message} />;
+  return <SaveButton message={message} onReply={onReply} savedRef={savedRef} />;
 }
 
 function SourcePreview({ excerpt, state }: { excerpt?: string; state: State }) {

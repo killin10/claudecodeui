@@ -3,7 +3,7 @@ import { useContext } from 'react';
 import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import '@/modules/i18n';
+import { i18n } from '@/modules/i18n';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { RozPresenceProvider } from '@/modules/roz/context/RozPresenceProvider';
 import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
@@ -33,6 +33,7 @@ function Probe() {
     <output data-testid="draft">{host?.draftScope}|{host?.readingHistory?.key}</output>
     <output data-testid="feed">{host?.timelineEvents?.map(message => message.content).join('|')}</output>
     {host?.draftReference?.bar}
+    {host?.messageAction?.({ type: 'assistant', timestamp: 3, content: host.draftScope + ' answer', id: 'answer' })}
     {host?.messageAction?.({ type: 'user', timestamp: 2, content: 'Selected message', id: 'native' })}
   </>;
 }
@@ -196,7 +197,28 @@ it('never falls back to Main for invalid routes or unresolved legacy anchors', a
   expect(api.roz.openSession).toHaveBeenCalledTimes(1);
 });
 
-it('opens only the resolved Main message and excludes Main actions from Side Chat', async () => {
+it('keeps Main and Side Chat reply drafts separate and excludes user rows from Reply', async () => {
+  mount();
+  const reply = () => fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:messageReply') }));
+  const preview = () => document.querySelector('[data-message-reply]')?.textContent;
+  await screen.findByLabelText('main');
+  reply();
+  expect(preview()).toContain('roz:7:main answer');
+  fireEvent.click(screen.getByText('Side'));
+  await screen.findByLabelText('side');
+  expect(preview()).toBeUndefined();
+  reply();
+  expect(preview()).toContain(id + ' answer');
+  fireEvent.click(screen.getByText('Home'));
+  await screen.findByLabelText('main');
+  expect(preview()).toContain('roz:7:main answer');
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:cancelMessageReply') }));
+  fireEvent.click(screen.getByText('Side'));
+  await screen.findByLabelText('side');
+  expect(preview()).toContain(id + ' answer');
+});
+
+it('opens only the resolved Main message and provides the same overflow in Side Chat', async () => {
   const source = { kind: 'main_message', ref: '39' };
   vi.spyOn(api.roz, 'resolveFollowup').mockResolvedValue(Response.json({ exact: true, candidates: [{ anchor: source }] }));
   const create = vi.spyOn(api.roz, 'createThread').mockResolvedValue(Response.json(thread));
@@ -204,14 +226,17 @@ it('opens only the resolved Main message and excludes Main actions from Side Cha
     ...thread, source, material: { title: 'Original', excerpt: 'Selected message', href: '/roz?message=39', artifacts: [] },
   }));
   mount();
-  const open = await screen.findByRole('button', { name: 'Open in Side Chat' });
-  expect(open.title).toBe('Open in Side Chat');
-  expect(open.getAttribute('aria-label')).toBe('Open in Side Chat');
+  const more = async () => fireEvent.click((await screen.findAllByRole('button', { name: i18n.t('roz:messageMore') }))[1]);
+  await more();
+  const open = await screen.findByRole('menuitem', { name: 'Open in Side Chat' });
   fireEvent.click(open);
   await screen.findByLabelText('side');
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ source }), expect.anything());
   expect(screen.getByText('Selected message').closest('a')?.getAttribute('href')).toBe('/roz?message=39');
-  expect(screen.queryByRole('button', { name: 'Open in Side Chat' })).toBeNull();
+  expect(screen.queryByRole('menu')).toBeNull();
+  await more();
+  expect(await screen.findByRole('menuitem', { name: 'Follow-up' })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: 'Open in Side Chat' })).toBeTruthy();
 });
 
 it('starts blank without sending, and reflects an archive in a second tab', async () => {

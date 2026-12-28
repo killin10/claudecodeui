@@ -12,7 +12,7 @@ import { settle } from './roz-results.js';
 import { rozThreads } from './roz-threads.service.js';
 import { requireReadyWorktree } from './roz-worktree.js';
 import { RozError, rozStrings } from './roz-i18n.js';
-import { mainTaskContext } from './roz-events.js';
+import { mainTaskContext, quotedMessage } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
 import { wakeRozWorker } from './roz-wake.js';
 import { isTaskRunInput, parseRozRunInput, rozService, runCommittedTransaction, serializeRozRunInput } from './roz.service.js';
@@ -246,6 +246,7 @@ export async function runRozChat(
   content: string,
   writer: ProviderRuntimeWriter,
   run: (writer: ProviderRuntimeWriter, execution: RozExecution) => Promise<unknown>,
+  reply?: unknown,
 ) {
   const submitted = dispatchIdentity.getStore();
   const existing = submitted ? sessionControlDb.get(submitted, owner) : null;
@@ -314,6 +315,7 @@ export async function runRozChat(
       ...(memoryTopics?.length && { memoryTopics }),
       history,
       ...mainTaskContext(owner, content, rozSession.id),
+      quotedMessage: quotedMessage(owner, sessionId, threadId, reply),
       request: content,
     });
     rozDb.insertActiveMainRun({
@@ -331,6 +333,15 @@ export async function runRozChat(
       permissionMode: selection.permissionMode,
     });
   });
+  // Native providers can replace the optimistic bubble before the response settles.
+  // Invalidate only this owner's metadata, never broadcast quoted text.
+  if (reply !== undefined) {
+    try {
+      broadcastToConnectedClients(JSON.stringify({ kind: 'roz_message_reply_accepted', sessionId }), owner);
+    } catch {
+      console.warn('Roz reply notification unavailable');
+    }
+  }
   // The outer dispatcher already tracks queued and scheduled turns.
   if (existing) return run(writer, selection);
   const live = chatRunRegistry.getRun(sessionId);

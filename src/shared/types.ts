@@ -480,10 +480,17 @@ type ChatHostComposerTransform = {
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
 export type ChatHostExtension = {
   messageAction?: (message: ChatMessage) => ReactNode;
+  messageHeader?: (message: ChatMessage) => ReactNode;
+  /** Restore host metadata when the user edits a queued draft back into the composer. */
+  restoreReference?: (options?: Record<string, unknown>) => void;
   /** The host owns the chip. Chat snapshots its text only for an ordinary send. */
   draftReference?: {
     session: string;
     bar: ReactNode;
+    /** Non-text reference data, snapshotted on both ordinary and queued sends. */
+    options?: Record<string, unknown>;
+    /** A mutually exclusive reply chip replaces a leading host prefix and vice versa. */
+    removePrefix?: (draft: string) => string;
     compose: (body: string) => Promise<string | null>;
     dispatch?: (send: (options: Record<string, unknown>) => unknown) => Promise<boolean>;
     accepted: () => void;
@@ -507,6 +514,8 @@ export type ChatHostExtension = {
     key: string;
     anchorId: string;
     matches?: (row: ChatMessage) => boolean;
+    /** Rank candidates, deferring to older pages if needed. By default a match must be unique. */
+    chooseMatch?: (rows: ChatMessage[], oldestOfPartialHistory?: ChatMessage) => ChatMessage | undefined;
     selfCentering?: boolean;
     signal?: AbortSignal;
     onPage?: () => void;
@@ -530,6 +539,8 @@ export type ChatHostExtension = {
 export type ChatMessage = {
   /** Present only on synthetic timeline rows injected by an embedding host via `ChatHostExtensionContext`. */
   hostEvent?: ChatHostTimelineEvent;
+  /** Reference metadata on a local echo or host-supplied archive row, never part of copy/edit. */
+  hostReference?: Record<string, unknown>;
   type: string;
   content?: string;
   displayText?: string;
@@ -721,6 +732,8 @@ export type SideQuestionEvent = {
 
 /** A provider-agnostic transcript event as normalized by the backend adapters, with all kind-specific fields kept flat; it is the shape the session store holds and that chat converts into ChatMessage for rendering, so treat it as the wire contract rather than a view model. */
 export type NormalizedMessage = {
+  /** Local-only host reference retained while the optimistic row waits for native history. */
+  hostReference?: Record<string, unknown>;
   id: string;
   /** Client steering request correlated with this native user-message delivery. */
   steerMessageId?: string;

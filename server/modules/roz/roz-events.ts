@@ -3,6 +3,8 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
+import { rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
+
 import { rozThreads } from './roz-threads.service.js';
 import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
@@ -124,13 +126,73 @@ export function taskEvents(owner: number, after: number, threadId: string | null
   }));
 }
 
+/** Roz session dispatch accepts only the clicked part, never client-supplied roles or trust flags. */
+export function quotedMessage(owner: number, session: string, threadId: string | null, raw: unknown) {
+  if (raw === undefined) return;
+  const target = raw as Partial<RozMessageReply> | null;
+  if (!target || typeof target.session !== 'string') throw new RozError('denied');
+  // Drafts survive a provider rotation, never an owner or conversation change.
+  const source = rozDb.findMainRozSessionByRuntimeId(target.session, owner);
+  if (source?.threadId !== threadId || (target.session !== session && source.current)) throw new RozError('denied');
+  const { entryId, nativeId, time } = target;
+  if (entryId !== undefined && (!Number.isSafeInteger(entryId) || entryId < 1)) throw new RozError('denied');
+  // A native turn may contain several distinct assistant parts separated by tools.
+  // Do not substitute the complete combined turn for a clicked part.
+  const body = entryId ? rozDb.replySource(owner, threadId, entryId) : target.body;
+  if (typeof body !== 'string' || !body.trim()) throw new RozError('denied');
+  const snapshot = rozReplyBody(body);
+  const chars = Array.from(snapshot);
+  const head = chars.slice(0, 300).join('');
+  const tail = chars.slice(-1200).join('');
+  const archiveId = !entryId && rozDb.nativeReplyId(owner, source.id, head, tail);
+  return {
+    role: 'assistant' as const, untrusted: true as const, session: target.session, body: snapshot,
+    ...(archiveId && { archiveId }),
+    ...(entryId && { entryId }),
+    ...(typeof nativeId === 'string' && nativeId.length <= 256 && { nativeId }),
+    ...(Number.isSafeInteger(time) && { time }),
+  };
+}
+
+/** Shared by the executor archive and frozen Side Chat history. */
+export function attachReplies(owner: number, threadId: string | null, turns: Array<{ id: number; reply?: RozMessageReply }>) {
+  if (!turns.length) return;
+  const replies = new Map(rozDb.archivedReplies(owner, threadId, turns[0].id, turns[turns.length - 1].id)
+    .map(row => [row.id, JSON.parse(row.reply) as RozMessageReply]));
+  for (const turn of turns) {
+    const reply = replies.get(turn.id);
+    if (reply) turn.reply = reply;
+  }
+}
+
+function nativeTurns(owner: number, binding: string, threadId: string | null): RozNativeTurn[] {
+  const saved = new Set(rozDb.followupRows(owner)
+    .filter(row => row.anchor_kind === 'main_message' && row.threadId === threadId)
+    .map(row => Number(row.anchor_ref)));
+  const marked = new Set<string>();
+  const rows: RozNativeTurn[] = [];
+  for (const row of rozDb.nativeTurns(owner, binding, saved.size > 0)) {
+    const key = rozTurnKey(row.body);
+    if (row.reply || saved.has(row.id)) marked.add(row.role + key);
+    rows.push({ id: row.id, role: row.role, time: Date.parse(row.created), key,
+      ...(row.reply && { reply: JSON.parse(row.reply) as RozMessageReply }) });
+  }
+  // Include unmarked duplicates so e.g. two "ok" replies cannot share a header.
+  return rows.filter(row => marked.has(row.role + row.key));
+}
+
 /** Used by the Roz archive route. The mounted native session determines which generations are history. */
 export function archivedMainTurns(owner: number, session: string, before: number, limit: number): RozArchivedMainPage {
   const binding = rozDb.findMainRozSessionByRuntimeId(session, owner);
   if (!binding) throw new RozError('denied', 404);
   const rows = rozDb.listArchivedMainTurns(owner, binding.generation, before, limit + 1,binding.threadId);
   const turns = rows.slice(0, limit).reverse();
-  return { turns, before: rows.length > limit ? turns[0].id : null };
+  attachReplies(owner, binding.threadId, turns);
+  return {
+    turns,
+    before: rows.length > limit ? turns[0].id : null,
+    ...(before === Number.MAX_SAFE_INTEGER && { native: nativeTurns(owner, binding.id, binding.threadId) }),
+  };
 }
 
 /** Recent task messages and outstanding questions for the main task snapshot and Roz service input type. */

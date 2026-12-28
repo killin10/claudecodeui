@@ -21,7 +21,8 @@ import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
-import { FollowupsPanel, FollowupsProvider, MessageFollowup } from '@/modules/roz/FollowupsPanel';
+import { useMessageReply, useReplyDrafts } from '@/modules/roz/hooks/useMessageReply';
+import { FollowupsPanel, FollowupsProvider } from '@/modules/roz/FollowupsPanel';
 import { useFollowupNavigation } from '@/modules/roz/hooks/useFollowupNavigation';
 import { useFollowupDraft } from '@/modules/roz/hooks/useFollowupDraft';
 import { MemoryDiff } from '@/modules/roz/MemoryDiff';
@@ -69,6 +70,7 @@ type RozSessionShellState = {
 };
 
 function RozChatHostBridge({
+  replies,
   threadId,
   chatVisible,
   displayName,
@@ -78,6 +80,7 @@ function RozChatHostBridge({
   clearQuote,
   children,
 }: {
+  replies: ReturnType<typeof useReplyDrafts>;
   threadId?: string;
   chatVisible: boolean;
   displayName: string;
@@ -137,6 +140,7 @@ function RozChatHostBridge({
         type: turn.role,
         timestamp: turn.time,
         content: turn.body,
+        ...(turn.reply && { hostReference: { rozMessageReply: turn.reply } }),
         hostEvent: { id: String(turn.id), anchorId: `roz-message-${turn.id}`, data: null, revealed: String(turn.id) === revealedArchive },
       });
     }
@@ -197,13 +201,18 @@ function RozChatHostBridge({
   const activeTimelineAnchorId = pendingComposerTransform?.id
     ? rozEventAnchorId(pendingComposerTransform.id)
     : (hash.replace(/^#/, '').trim() || null);
-  const draftReference = useFollowupDraft();
+  const followup = useFollowupDraft();
+  const { messageAction, messageHeader, draftReference, restoreReference } = useMessageReply(
+    sessionId, displayName, replies, archive.native, threadId ? undefined : followup,
+  );
   const extension = useMemo<ChatHostExtension>(
     () => ({
       execution: effectiveExecution,
-      messageAction: threadId ? undefined : message => <MessageFollowup message={message} />,
+      messageAction,
+      messageHeader,
+      restoreReference,
       draftScope: owner ? 'roz:' + owner + ':' + (threadId ?? 'main') : undefined,
-      draftReference: threadId ? undefined : draftReference,
+      draftReference,
       readingHistory: {
         key: threadId ? 'roz:' + owner + ':' + threadId : 'roz-main:' + owner,
         onBottom: unreadThrough && !failed && !messageJump ? onBottom : undefined,
@@ -247,6 +256,9 @@ function RozChatHostBridge({
       loadOlder,
       t,
       displayName,
+      messageAction,
+      messageHeader,
+      restoreReference,
       draftReference,
       effectiveExecution,
       onComposerTransformApplied,
@@ -330,6 +342,7 @@ export function RozPage({
   const panelKey = 'roz:' + owner + (threadId ? ':' + threadId : '');
   // Selection and pending quotes may not follow a different owner or conversation.
   const sessionId = sessionState?.sessionId;
+  const replies = useReplyDrafts(panelKey);
   const [panel, setPanel] = useState({ key: panelKey, sessionId, generation: 0 });
   if (panel.key !== panelKey) {
     setPanel({ key: panelKey, sessionId, generation: 0 });
@@ -592,6 +605,7 @@ export function RozPage({
             onClick={event => { if ((event.target as Element).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open'); }} />
         </details>}
         <FollowupsPanel onContinue={() => {
+          replies.select();
           if (!main) navigate(ROZ_CONVERSATION_PATH);
           onSelectChat?.();
         }} />
@@ -658,7 +672,7 @@ export function RozPage({
       )}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
       <div className="min-h-0 min-w-0 flex-1">
-        {thread && archived ? <ArchivedThread key={thread.id} thread={thread} /> : sessionState ? (
+        {thread && archived ? <ArchivedThread key={thread.id} thread={thread} author={overview.displayName} /> : sessionState ? (
           <>
             {ready && sessionState.error && (
               <div role="alert" className="flex items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
@@ -672,6 +686,7 @@ export function RozPage({
               <RozChatHostBridge
                 key={panelKey + ':' + sessionState.sessionId}
                 threadId={threadId}
+                replies={replies}
                 chatVisible={chatVisible}
                 displayName={overview.displayName}
                 quote={quote}

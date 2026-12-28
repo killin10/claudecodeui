@@ -3,8 +3,8 @@ import { useContext, useState } from 'react';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import '@/modules/i18n';
-import type { Followup, FollowupSource } from '@shared/roz';
+import { i18n } from '@/modules/i18n';
+import { rozTurnKey, type Followup, type FollowupSource } from '@shared/roz';
 import { ChatHostExtensionContext, ChatInterface } from '@/modules/chat';
 import { RozPage } from '@/modules/roz/RozPage';
 import { useRozSession } from '@/modules/roz/hooks/useRozSession';
@@ -24,6 +24,7 @@ vi.mock('@/modules/command-palette', () => ({ usePaletteOps: () => ({}), usePale
 vi.mock('@/modules/roz/RozTasksView', () => ({ RozTasksView: () => null }));
 vi.mock('@/modules/roz/RozSettings', () => ({ RozSettings: () => null }));
 
+const send = vi.fn();
 const start = Date.UTC(2026, 0, 1);
 const session = () => Response.json({
   sessionId: 'main', execution: { provider: 'claude', model: 'default', permissionMode: 'default' },
@@ -64,7 +65,7 @@ function Workspace({ mobile }: { mobile: boolean }) {
       <AnchorProbe />
       {roz.selection && <div hidden={tab !== 'chat'}>
         <ChatInterface isActive={main && roz.ready && tab === 'chat'} selectedProject={roz.selection.project}
-          selectedSession={roz.selection.session} ws={null} sendMessage={() => {}} />
+          selectedSession={roz.selection.session} ws={null} sendMessage={send} />
       </div>}
     </RozPage>
   </>;
@@ -75,6 +76,7 @@ const centers: string[] = [];
 beforeEach(() => {
   localStorage.clear();
   centers.length = 0;
+  send.mockClear();
   Element.prototype.scrollIntoView = function (options) {
     const row = this.closest<HTMLElement>('[data-quote-host], [data-message-key]');
     if (row && typeof options === 'object' && options.block === 'center') {
@@ -486,6 +488,17 @@ const archivePage = (id: number, before: number | null = id) => Response.json({
   before, turns: [{ id, role: 'user', time: start + 25000 + id, body: 'archive ' + id }],
 });
 
+it('uses the durable target after a provider rotation and pages in the original assistant', async () => {
+  vi.mocked(api.roz.archive).mockImplementation(async (_, before) => Response.json(before === 8
+    ? { before: null, turns: [{ id: 4, role: 'assistant', time: start - 200, body: 'First answer' }] }
+    : { before: 8, turns: [{ id: 8, role: 'user', time: start + 25000, body: 'ok',
+      reply: { session: 'previous', archiveId: 4, nativeId: 'm31', body: 'First answer' } }] }));
+  await mount();
+  fireEvent.click(document.querySelector('#roz-message-8 [data-message-reply] button')!);
+  await waitFor(() => expect(centers).toEqual(['roz-message-4']));
+  expect(document.getElementById('roz-message-4')?.classList.contains('search-highlight-flash')).toBe(true);
+});
+
 it('locates an archived turn on page seven and stops before the next cursor', async () => {
   seed(followup, 'archive 4');
   vi.mocked(api.roz.archive).mockImplementation(async (_, before = 12) => archivePage(before - 1));
@@ -580,6 +593,120 @@ it('matches a clipped assistant excerpt only as a prefix of the correct role', a
   await openSource();
   await waitFor(() => expect(centers).toEqual(['assistant:m31']));
   expect(fullLoads()).toBe(0);
+});
+
+it('attaches a one-line reply, centers the native assistant, and cancels without changing text', async () => {
+  const transcript = messages.map((m, i) => i === 31 ? { ...m, role: 'assistant', content: 'Answer\nLast question?' } : m);
+  await mount(true, '/roz', transcript);
+  const input = document.querySelector('textarea')!;
+  fireEvent.change(input, { target: { value: 'ok' } });
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('roz:messageReply') }));
+  const bar = document.querySelector('[data-message-reply]')!;
+  expect(bar.textContent).toContain('Last question?');
+  expect(input.value).toBe('ok');
+  fireEvent.click(bar.querySelector('button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:m31']));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:cancelMessageReply') }));
+  expect(document.querySelector('[data-message-reply]')).toBeNull();
+  expect(input.value).toBe('ok');
+});
+
+it.each(['card', 'link'])('switches from a message reply to a task %s without sending a second reference', async kind => {
+  const transcript = messages.map((m, i) => i === 31 ? { ...m, role: 'assistant', content: 'Old context' } : m);
+  await mount(false, '/roz', transcript);
+  const input = document.querySelector('textarea')!;
+  fireEvent.change(input, { target: { value: 'ok' } });
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('roz:messageReply') }));
+  expect(document.querySelector('[data-message-reply]')).toBeTruthy();
+  if (kind === 'card') fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:reply') }));
+  else click('Respond');
+  await waitFor(() => expect(input.value).toBe('[Task 30](/roz#roz-event-30) ok'));
+  expect(document.querySelector('[data-message-reply]')).toBeNull();
+  fireEvent.submit(input.closest('form')!);
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'chat.send', content: '[Task 30](/roz#roz-event-30) ok',
+    options: expect.not.objectContaining({ rozMessageReply: expect.anything() }),
+  })));
+});
+
+it('switches from a task reply to a message reply without removing the draft or selected quote', async () => {
+  const transcript = messages.map((m, i) => i === 31 ? { ...m, role: 'assistant', content: 'New context' } : m);
+  await mount(false, '/roz', transcript);
+  const input = document.querySelector('textarea')!;
+  fireEvent.change(input, { target: { value: 'ok\n\n> excerpt' } });
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:reply') }));
+  expect(input.value).toContain('[Task 30](/roz#roz-event-30)');
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('roz:messageReply') }));
+  expect(input.value).toBe('ok\n\n> excerpt');
+  expect(document.querySelector('[data-message-reply]')?.textContent).toContain('New context');
+});
+
+it('sends only typed text, keeps a clickable header on the optimistic bubble, and clears the bar', async () => {
+  const transcript = messages.map((m, i) => i === 31 ? { ...m, role: 'assistant', content: 'Last question?' } : m);
+  await mount(false, '/roz', transcript);
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('roz:messageReply') }));
+  const input = document.querySelector('textarea')!;
+  fireEvent.change(input, { target: { value: 'ok' } });
+  fireEvent.submit(input.closest('form')!);
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'chat.send', content: 'ok', options: expect.objectContaining({
+      rozMessageReply: expect.objectContaining({ session: 'main', nativeId: 'm31', body: 'Last question?' }),
+    }),
+  })));
+  const header = document.querySelector('.chat-message.user [data-message-reply]')!;
+  expect(header.textContent).toContain('Last question?');
+  expect(document.querySelector('.chat-composer-shell [data-message-reply]')).toBeNull();
+  fireEvent.click(header.querySelector('button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:m31']));
+});
+
+it('restores only the replied-to ok and a saved bookmark after native history reload', async () => {
+  const reply = { body: 'Last question?', session: 'main', nativeId: 'm31' };
+  const transcript = messages.map((m, i) => i === 31 ? { ...m, role: 'assistant', content: reply.body }
+    : [32, 36].includes(i) ? { ...m, content: 'ok' } : m);
+  vi.mocked(api.roz.archive).mockImplementation(async () => Response.json({ turns: [], before: null,
+    native: [31, 32, 36].map(i => ({ id: i, role: transcript[i].role, time: start + i * 1000,
+      key: rozTurnKey(transcript[i].content), ...(i === 32 && { reply }) })),
+  }));
+  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'manual', items: [
+    { ...followup, anchor: { kind: 'main_message', ref: '31' } },
+  ] }));
+  await mount(false, '/roz', transcript);
+  expect(document.querySelectorAll('[data-message-reply]')).toHaveLength(1);
+  const header = document.querySelector('[data-message-reply]')!;
+  expect(header.closest('[data-message-key]')?.getAttribute('data-message-key')).toBe('user:m32');
+  expect(document.querySelector('[data-message-key="assistant:m31"] .lucide-bookmark.fill-current')).toBeTruthy();
+  fireEvent.click(header.querySelector('button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:m31']));
+});
+
+it.each([
+  { nativeId: 'pi-live-uuid', expected: 'm31' },
+  { nativeId: 'opencode_text_0', expected: 'm31' },
+  { nativeId: 'm23', expected: 'm23' },
+])('matches a reloaded reply by exact id or nearest equal assistant body ($nativeId)', async ({ nativeId, expected }) => {
+  const reply = { body: 'Repeat?', session: 'main', nativeId, time: start + 28_000 };
+  const transcript = messages.map((m, i) => [23, 31].includes(i) ? { ...m, role: 'assistant', content: reply.body }
+    : i === 28 ? { ...m, content: reply.body } : m);
+  vi.mocked(api.roz.archive).mockImplementation(async () => Response.json({ turns: [], before: null,
+    native: [{ id: 33, role: 'user', time: start + 33_000, key: rozTurnKey('turn 33'), reply }],
+  }));
+  await mount(false, '/roz', transcript);
+  fireEvent.click(document.querySelector('.chat-message.user [data-message-reply] button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:' + expected]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('loads the older page instead of jumping to a newer repetition of the same answer', async () => {
+  const reply = { body: 'Repeat?', session: 'main', nativeId: 'm15', time: start + 15_000 };
+  const transcript = messages.map((m, i) => [15, 31].includes(i) ? { ...m, role: 'assistant', content: reply.body } : m);
+  vi.mocked(api.roz.archive).mockImplementation(async () => Response.json({ turns: [], before: null,
+    native: [{ id: 33, role: 'user', time: start + 33_000, key: rozTurnKey('turn 33'), reply }],
+  }));
+  await mount(false, '/roz', transcript);
+  fireEvent.click(document.querySelector('.chat-message.user [data-message-reply] button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:m15']));
+  expect(olderOffsets()).toEqual([20]);
 });
 
 it('keeps Continue independent of source jumps and preserves the composer draft', async () => {

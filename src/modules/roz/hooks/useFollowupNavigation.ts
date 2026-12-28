@@ -6,7 +6,29 @@ import type { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTu
 import { followupSourceId, normalizeRozEventHash, rozEventHash } from '@/modules/roz/utils/rozNavigation';
 import { api, readApiJson } from '@/shared/api';
 import type { ChatHostExtension, ChatMessage } from '@/shared/types';
-import { FOLLOWUP_LIMITS, type FollowupSource, type FollowupResolution, type RozThreadDetail, type RozTaskEvent } from '@shared/roz';
+import { rozReplyBody, type RozMessageReply, FOLLOWUP_LIMITS, type FollowupSource, type FollowupResolution, type RozThreadDetail, type RozTaskEvent } from '@shared/roz';
+
+// Pi and OpenCode can replace both the streaming id and its timestamp on reload.
+function replyMatcher(reply: RozMessageReply) {
+  const exact = (row: ChatMessage) => Boolean(reply.nativeId && row.id === reply.nativeId);
+  const distance = (row: ChatMessage) => reply.time == null ? 0 : Math.abs(new Date(row.timestamp).getTime() - reply.time);
+  return {
+    matches(row: ChatMessage) {
+      if (row.type !== 'assistant' || row.isThinking || row.isToolUse || row.sideQuestion
+        || row.isTaskNotification || row.compact || row.isCompactSummary || row.commandName) return false;
+      return exact(row) || (distance(row) <= 5 * 60_000 && rozReplyBody(row.content ?? '') === reply.body);
+    },
+    chooseMatch(rows: ChatMessage[], oldest?: ChatMessage) {
+      const original = rows.find(exact);
+      if (original) return original;
+      if (reply.time == null) return rows.length === 1 ? rows[0] : undefined;
+      const [first, second] = rows.sort((a, b) => distance(a) - distance(b));
+      // A newer repetition can appear before the source page has been loaded.
+      if (oldest && new Date(oldest.timestamp).getTime() > reply.time - distance(first)) return;
+      return !second || distance(first) < distance(second) ? first : undefined;
+    },
+  };
+}
 
 function nativeMatcher(source: FollowupSource) {
   const { role, truncated } = source.native!;
@@ -31,8 +53,11 @@ export function useFollowupNavigation(
   const navigate = useNavigate();
   const { session, items, mode, failed: listFailed, previewSource, preview, panel, lookupInterrupted } = useContext(FollowupsContext)!;
   const params = new URLSearchParams(search);
-  const query = params.has('thread') ? null : followupSourceId(search);
-  const message = !params.has('thread') && !query && !hash && typeof state?.rozSource === 'string'
+  // A reply is already a local snapshot. Reuse the visit, pagination and highlighting
+  // machinery without requiring a Follow-up or sending the excerpt in the URL.
+  const reply = state?.rozMessageReply as RozMessageReply | undefined;
+  const query = followupSourceId(search);
+  const message = !query && !hash && typeof state?.rozSource === 'string'
     ? params.get('message') : null;
   const sourceThread = message ? state.rozSource as string : '';
   // Shared event links have no router state. Match the event ref, not the Follow-up id.
@@ -40,7 +65,8 @@ export function useFollowupNavigation(
   const item = items.find(row => query ? row.id === query
     : card && row.anchor.kind === 'task_delivery' && hash === rozEventHash(row.anchor.ref));
   const id = query ?? item?.id ?? 0;
-  const ref = message ?? (item?.source.available ? item.anchor.ref : undefined);
+  const replyEntry = reply?.entryId ?? (reply?.session !== session ? reply?.archiveId : undefined);
+  const ref = reply ? String(replyEntry ?? 'native') : message ?? (item?.source.available ? item.anchor.ref : undefined);
   // Responses belong to a router visit, never to another click on the same item.
   const [resolved, setResolved] = useState<{ key: string; source: FollowupSource }>();
   // A delivery card centers itself. Fetch its excerpt only if Chat could not mount it.
@@ -49,7 +75,7 @@ export function useFollowupNavigation(
     ? events.find(row => !row.deleted && rozEventHash(row.id) === hash)?.body.slice(0, FOLLOWUP_LIMITS.excerpt) : undefined;
   // Do not replay a completed delivery on a tab switch while its hash remains.
   const [completed, setCompleted] = useState<string>();
-  const pending = (card || Boolean(query || message)) && completed !== key;
+  const pending = (card || Boolean(query || message || reply)) && completed !== key;
   // A located archive row can predate the native window. Keep it mounted after clearing the URL.
   const [locatedArchive, setLocatedArchive] = useState<string>();
   // Count requests across both stores; a new visit starts at zero even for the same source.
@@ -66,7 +92,15 @@ export function useFollowupNavigation(
   const page = visit?.page ?? 0;
   const controller = visit?.key === key ? visit.controller : undefined;
   const active = pending && visible && controller && !controller.signal.aborted;
-  const source = resolved?.key === key ? resolved.source : undefined;
+  const source = useMemo<FollowupSource | undefined>(() => {
+    if (!reply) return resolved?.key === key ? resolved.source : undefined;
+    return {
+      anchor: { kind: 'main_message', ref: ref! }, excerpt: reply.body, href: null,
+      ...(!reply.entryId && reply.session === session && {
+        native: { session, role: 'assistant', unique: true, truncated: false },
+      }),
+    };
+  }, [resolved, key, ref, reply, session]);
   const native = source?.native?.session === session ? source.native : undefined;
   const archived = active && archive.turns.some(turn => String(turn.id) === ref);
   const onPage = useCallback(() => updateVisit('page'), []);
@@ -86,8 +120,8 @@ export function useFollowupNavigation(
     setResolved(undefined);
     if (result === 'miss') previewSource(id, excerpt);
     if (result === 'interrupted') lookupInterrupted();
-    if (query || message || result === 'interrupted') clearRoute();
-  }, [clearRoute, controller, id, key, lookupInterrupted, previewSource, query, message]);
+    if (query || message || reply || result === 'interrupted') clearRoute();
+  }, [clearRoute, controller, id, key, lookupInterrupted, previewSource, query, message, reply]);
 
   const cancel = useCallback(() => {
     controller?.abort();
@@ -158,6 +192,7 @@ export function useFollowupNavigation(
   const cursor = useRef<{ key: string; before: number }>();
   useEffect(() => {
     if (!active || !ref || !source || archived || loading) return;
+    if (ref === 'native' && !native) return fallback();
     if (native) return native.unique ? undefined : fallback();
     const { before } = archive;
     if (cursor.current?.key === key && (failed || (before !== null && before >= cursor.current.before))) return interrupt();
@@ -178,13 +213,13 @@ export function useFollowupNavigation(
     if (!ref || !source || loading || (!archived && !native?.unique)) return;
     return {
       ...visitOptions, anchorId: `roz-message-${ref}`,
-      matches: archived ? undefined : nativeMatcher(source),
+      ...(!archived && (reply ? replyMatcher(reply) : { matches: nativeMatcher(source) })),
       onResult: found => {
         if (found && archived) setLocatedArchive(ref);
         finish(found ? 'hit' : 'miss', source.excerpt);
       },
     };
-  }, [active, controller, onPage, interrupt, ref, eventsLoaded, card, missedCard, key, hash, source, loading, archived, native, finish]);
+  }, [active, controller, onPage, interrupt, ref, eventsLoaded, card, missedCard, key, hash, source, loading, archived, native, finish, reply]);
 
   return {
     messageJump, cancel,

@@ -19,7 +19,7 @@ export type Followup = {
   state: 'open' | 'snoozed'; updatedAt: number; snoozedUntil: number | null;
   /** Transient, only while the original bookmark is awaiting a model response. */
   refining?: boolean;
-  source: { available: boolean; href: string | null; excerpt?: string };
+  source: { available: boolean; href: string | null; excerpt?: string; threadId?: string };
 };
 /** On-demand, redacted source. Only a unique match within the mounted binding may locate a native turn. */
 export type FollowupSource = {
@@ -347,7 +347,7 @@ export type RozTaskEventKind = 'progress' | 'question' | 'delivery' | 'issue';
 export type RozMessageRole = 'user' | 'assistant' | 'system' | 'error' | RozTaskEventKind;
 export type RozRunState = 'queued' | 'active' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
 
-export type RozMessage = { id: number; role: RozMessageRole; body: string; task: string; card: string };
+export type RozMessage = { id: number; role: RozMessageRole; body: string; task: string; card: string; reply?: RozMessageReply };
 export type RozArtifact = { path?: string; id: string; version: number; title: string; body: string };
 export type RozRun = RozExecution & {
   role?: RozSessionRole;
@@ -399,13 +399,42 @@ export type RozTaskSessionContext = {
   conversationEvent: number | null; questionEvent: number | null;
 };
 
+/** A bounded snapshot of one assistant part. Only archive ids are durable across rotations. */
+export type RozMessageReply = {
+  session: string; body: string; entryId?: number; nativeId?: string; time?: number;
+  /** Resolved by Roz, for when this native session is no longer mounted. */
+  archiveId?: number;
+};
+
+/** Bound the wire snapshot and re-apply at the server trust boundary. Count Unicode code points. */
+export function rozReplyBody(body: string) {
+  if (body.length <= 1500) return body;
+  const head = Array.from(body.slice(0, 3001));
+  if (head.length <= 1500) return body;
+  return head.slice(0, 300).join('') + '\n…\n' + Array.from(body.slice(-2400)).slice(-1200).join('');
+}
+
+/** Display-only hint for joining provider rows without returning a second copy of the transcript.
+ * Never use for authorization or selecting a source to send to a model. */
+export function rozTurnKey(body: string) {
+  const text = body.replace(/\r/g, '').trim();
+  let key = 2166136261;
+  for (let i = 0; i < text.length; i++) key = Math.imul(key ^ text.charCodeAt(i), 16777619);
+  return text.length + ':' + key;
+}
+
+/** Native metadata for the archive bridge. Repeated text needs time as a tie breaker. */
+export type RozNativeTurn = {
+  id: number; role: 'user' | 'assistant'; key: string; time: number; reply?: RozMessageReply;
+};
+
 /** Read-only main-conversation text from an earlier executor generation, never native transcript input. */
 export type RozArchivedMainTurn = {
-  id: number; role: 'user' | 'assistant'; body: string; time: number;
+  id: number; role: 'user' | 'assistant'; body: string; time: number; reply?: RozMessageReply;
 };
 
 /** Ascending turns; before is the exclusive cursor for the next older page, or null at the beginning. */
-export type RozArchivedMainPage = { turns: RozArchivedMainTurn[]; before: number | null };
+export type RozArchivedMainPage = { turns: RozArchivedMainTurn[]; before: number | null; native?: RozNativeTurn[] };
 
 /** Durable messages from background work shown in the Roz conversation. */
 export type RozTaskEvent = {

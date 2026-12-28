@@ -59,6 +59,8 @@ test('all Roz locales use the same Follow-ups action and membership labels', () 
     expect(labels.threadOpen).toBe('Open in Side Chat');
     expect(labels.threadArchived).toBe('Archived');
     expect(Object.keys(labels).sort()).toEqual(Object.keys(rozLocales.en).sort());
+    for (const label of [labels.messageReply, labels.messageMore, labels.cancelMessageReply, labels.replyQueueConflict])
+      expect(label, locale).toMatch(/\S/);
     expect(labels.followupLocate, locale).toMatch(/\S/);
     expect(labels.followupLocating, locale).toContain('{{page}}');
     expect(labels.followupInterrupted, locale).toMatch(/\S/);
@@ -93,17 +95,11 @@ function eventMessage(data: unknown): ChatMessage {
   return { type: 'assistant', content: 'Wrapper', timestamp: 1, hostEvent: { id: '99', anchorId: 'event', data } };
 }
 
-function expectFooterAction(button: HTMLElement, label: 'Follow-up' | 'In Follow-ups' | 'Open in Side Chat') {
-  expect(button.getAttribute('aria-label')).toBe(label);
-  expect(button.title).toBe(label);
-  const caption = within(button).getByText(label);
-  expect(caption.classList.contains('sr-only')).toBe(true);
-  expect(caption.classList.contains('sm:not-sr-only')).toBe(true);
-  const icon = label === 'Open in Side Chat' ? 'messages-square' : 'bookmark';
-  const glyph = button.querySelector(`svg.lucide-${icon}`);
-  expect(glyph?.getAttribute('aria-hidden')).toBe('true');
-  expect(glyph?.classList.contains('hidden')).toBe(false);
-  expect(glyph?.classList.contains('fill-current')).toBe(label === 'In Follow-ups');
+const more = () => screen.getAllByRole('button', { name: i18n.t('roz:messageMore') });
+async function openMenu(index: number) {
+  const buttons = await screen.findAllByRole('button', { name: i18n.t('roz:messageMore') });
+  fireEvent.click(buttons[index]);
+  return within(await screen.findByRole('menu'));
 }
 
 test.each([false, true])('delivery keeps only task controls in the card (attachments: %s)', async (attached) => {
@@ -121,17 +117,21 @@ test.each([false, true])('delivery keeps only task controls in the card (attachm
       </RozWorkspaceContext.Provider>
     </MemoryRouter>,
   );
-  const bookmark = await view.findByRole('button', { name: 'Follow-up' });
+  expect(view.queryByRole('menu')).toBeNull();
+  const menu = await openMenu(0);
+  const bookmark = await menu.findByRole('menuitem', { name: 'Follow-up' });
   const reply = view.getByRole('button', { name: i18n.t('roz:reply') });
   expect(Array.from(reply.parentElement!.children, el => el.textContent)).toEqual([
     i18n.t('roz:reply'), i18n.t('roz:inspectOnRight'), i18n.t('roz:fullPage'),
   ]);
   expect(reply.parentElement!.parentElement!.contains(bookmark)).toBe(false);
-  const open = view.getByRole('button', { name: 'Open in Side Chat' });
-  expectFooterAction(bookmark, 'Follow-up');
-  expectFooterAction(open, 'Open in Side Chat');
-  expect(bookmark.nextElementSibling).toBe(open);
-  expect(reply.parentElement!.parentElement!.contains(open)).toBe(false);
+  expect(menu.getByRole('menuitem', { name: 'Open in Side Chat' })).toBeTruthy();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(view.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(more()[0]);
+  await openMenu(0);
+  fireEvent.mouseDown(document.body);
+  expect(view.queryByRole('menu')).toBeNull();
   view.unmount();
 });
 
@@ -149,30 +149,28 @@ test('delivery uses its own id, body and title even when a main message shares t
       <MessageFollowup message={{ type: 'assistant', content: 'Reply', timestamp: 3 }} />
     </FollowupsProvider>,
   );
-  const buttons = await screen.findAllByRole('button', { name: 'Follow-up' });
-  expect(buttons).toHaveLength(3);
-  const [bookmark, message, reply] = buttons;
-  expect(bookmark.className).toBe(message.className);
-  expect(bookmark.className).toBe(reply.className);
-  for (const button of buttons) expectFooterAction(button, 'Follow-up');
-  expect(bookmark.classList.contains('sm:ms-auto')).toBe(false);
-  fireEvent.click(bookmark);
+  const menu = await openMenu(0);
+  expect(more()).toHaveLength(3);
+  expect(view.container.querySelector('.lucide-bookmark')).toBeNull();
+  fireEvent.click(await menu.findByRole('menuitem', { name: 'Follow-up' }));
+  expect(view.queryByRole('menu')).toBeNull();
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
     anchor: { kind: 'task_delivery', ref: '7' }, title: 'Plan', point: 'Which plan?', refine: true,
   }));
-  expect(await screen.findByRole('button', { name: 'In Follow-ups' })).toBe(bookmark);
-  expectFooterAction(bookmark, 'In Follow-ups');
+  const bookmark = await screen.findByRole('button', { name: 'In Follow-ups' });
+  expect(bookmark.nextElementSibling).toBe(more()[0].parentElement);
+  expect(bookmark.querySelector('svg.fill-current')).toBeTruthy();
   expect(bookmark.classList.contains('text-teal-700')).toBe(true);
   expect(bookmark.classList.contains('dark:text-teal-300')).toBe(true);
-  expect(message.textContent).toBe('Follow-up');
-  fireEvent.click(message);
+  fireEvent.click((await openMenu(1)).getByRole('menuitem', { name: 'Follow-up' }));
   expect(create).toHaveBeenLastCalledWith(expect.objectContaining({
     anchor: { kind: 'main_message', ref: '7' }, point: 'Next?',
   }));
-  await waitFor(() => expect(message.getAttribute('aria-label')).toBe('In Follow-ups'));
-  expectFooterAction(message, 'In Follow-ups');
-  expect(bookmark.className).toBe(message.className);
-  expect(reply.textContent).toBe('Follow-up');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'In Follow-ups' })).toHaveLength(2));
+  expect((await openMenu(2)).getByRole('menuitem', { name: 'Follow-up' })).toBeTruthy();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(bookmark);
+  expect(create).toHaveBeenCalledTimes(2);
   view.unmount();
 });
 
@@ -188,7 +186,7 @@ test('non-deliveries, deleted and invalid events never fall back to main message
       <MessageFollowup message={{ type: 'assistant', content: 'Ready', timestamp: 1 }} />
     </FollowupsProvider>,
   );
-  await view.findByRole('button', { name: 'Follow-up' });
+  await view.findByRole('button', { name: i18n.t('roz:messageMore') });
   expect(view.container.querySelector('section button')).toBeNull();
   view.unmount();
 });

@@ -104,6 +104,34 @@ async function turn(thread: string, message = 'user turn') {
   return { run, id, session, token, context };
 }
 
+test('message replies preserve code points, reject foreign targets and restore the reply header', async () => {
+  const { archivedMainTurns, quotedMessage } = await import('../roz-events.js');
+  const thread = create().id;
+  const { session, directory } = attach(thread);
+  for (const n of [1, 1499, 1500, 1501, 6000]) {
+    const body = '🌊'.repeat(n);
+    assert.equal(quotedMessage(owner, session, thread, { session, body })?.body,
+      n <= 1500 ? body : '🌊'.repeat(300) + '\n…\n' + '🌊'.repeat(1200));
+  }
+  const body = '  Keep me\n确认？  ';
+  const entryId = rozDb.insertMessage(owner, '', 'assistant', body, '', null, thread);
+  const target = { session, entryId, body: 'forged' };
+  assert.throws(() => quotedMessage(owner, session, null, target));
+  assert.throws(() => quotedMessage(owner + 1, session, thread, target));
+  assert.throws(() => quotedMessage(owner, 'other', thread, { session, body }));
+  await runRozChat(session, owner, 'ok', { userId: owner, send() {} }, async writer => {
+    const input = JSON.parse(resolveActiveRozContext(directory, session)!.context!);
+    assert.equal(input.request, 'ok');
+    assert.equal(input.quotedMessage.body, body);
+    assert.equal(input.quotedMessage.untrusted, true);
+    writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
+  }, target);
+  const page = archivedMainTurns(owner, session, Number.MAX_SAFE_INTEGER, 50);
+  assert.equal(page.native?.find(row => row.reply)?.reply?.entryId, entryId);
+  assert.equal(rozDb.listMessages(owner, '', 1e9, 100, thread).at(-1)?.body, 'ok');
+  settle(rozDb.listEligibleRuns().find(r => r.session === session)!, 'succeeded', 'done');
+});
+
 test('stable source, reverse Follow-up, versioned archive replay, restore and generation isolation', async () => {
   const main = rozDb.findLatestRozSession(owner, '')!;
   const source = { kind: 'main_message', ref: '1' };
@@ -164,6 +192,24 @@ test('stable source, reverse Follow-up, versioned archive replay, restore and ge
     rozDigestService.list(owner, {}).items.some((i) => i.refId === 'roz-side:' + a.id),
     false,
   );
+});
+
+test('explicit Side Chat bookmarks and branches keep their source and stay out of Main memory', async () => {
+  const a = create();
+  const { run, session } = await turn(a.id, 'selected side question');
+  settle(run, 'succeeded', 'selected side answer');
+  const resolution = followups.resolve(owner, { session, role: 'assistant', body: 'selected side answer' });
+  assert.equal(resolution.exact, true);
+  const anchor = resolution.candidates[0].anchor;
+  const item = followups.create(owner, { anchor, title: 'side bookmark', point: 'Discuss', requestId: randomUUID() });
+  assert.equal(followups.source(owner, item.id).href, '/roz?thread=' + a.id + '&followupSource=' + item.id);
+  assert.equal(rozDb.followupQuestion(owner, Number(anchor.ref), null), 'selected side question');
+  const { quotedMessage, archivedMainTurns } = await import('../roz-events.js');
+  assert.equal(quotedMessage(owner, session, a.id, { session, body: 'selected side answer' })?.archiveId, Number(anchor.ref));
+  assert.ok(archivedMainTurns(owner, session, Number.MAX_SAFE_INTEGER, 50).native?.some(row => row.id === Number(anchor.ref)));
+  assert.ok(!mainTaskContext(owner, '').workingMemory?.some(row => row.id === item.id));
+  assert.throws(() => followups.readTool(owner, 'read_followup', { id: item.id }));
+  assert.equal(create({ source: anchor }).material?.href, '/roz?thread=' + a.id + '&message=' + anchor.ref);
 });
 
 test('an archived Side Chat does not prevent bookmarking the original Main message', async () => {

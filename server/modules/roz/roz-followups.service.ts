@@ -85,7 +85,7 @@ function item(row: Row, now: number): Followup {
   const href = kind === 'side_chat' ? '/roz?thread=' + ref : kind === 'task' ? '/roz/tasks/' + encodeURIComponent(ref)
     : kind === 'session' ? '/session/' + encodeURIComponent(ref)
     : kind === 'task_delivery' ? '/roz#roz-event-' + ref
-    : kind === 'main_message' ? '/roz?followupSource=' + id : null;
+    : kind === 'main_message' ? `/roz?${row.threadId ? 'thread=' + row.threadId + '&' : ''}followupSource=${id}` : null;
   return {
     id,
     version,
@@ -99,6 +99,7 @@ function item(row: Row, now: number): Followup {
     state: snoozedUntil && snoozedUntil > now ? 'snoozed' : 'open',
     source: {
       available: !!row.available,
+      ...(row.threadId && { threadId: row.threadId }),
       href: row.available ? href : null,
       ...(row.source_excerpt && { excerpt: row.source_excerpt }),
     },
@@ -176,7 +177,7 @@ function resolve(owner: number, args: Input): FollowupResolution {
   )
     fail();
   const binding = rozDb.findMainRozSessionByRuntimeId(session, owner);
-  if (!binding || binding.threadId) fail('unavailable', 404);
+  if (!binding) fail('unavailable', 404);
   const cursor = args.before === undefined ? Number.MAX_SAFE_INTEGER : positive(args.before);
   const query = (submission: string | null, match: string | null) =>
     rozDb.followupCandidates(owner, binding.id, role, cursor, submission, match);
@@ -473,7 +474,7 @@ function memory(owner: number, request: string, quoted: Set<string>, threadId: s
   const result: Pick<Followup, 'id' | 'title' | 'point'>[] = [];
   for (const i of items) {
     if (
-      (threadId ? selected !== i.id : i.anchor.kind==='side_chat' || Boolean(rozDb.bySource(owner,null,i.id))) ||
+      (threadId ? selected !== i.id : !!i.source.threadId || i.anchor.kind==='side_chat' || Boolean(rozDb.bySource(owner,null,i.id))) ||
       i.state !== 'open' ||
       (!i.source.available && i.anchor.kind !== 'manual') ||
       serverNow - touched(i) >= limits.stale ||
@@ -495,7 +496,9 @@ function memory(owner: number, request: string, quoted: Set<string>, threadId: s
 function readTool(owner: number, name: string, args: Input, threadId?: string) {
   enabled();
   fields(args, name === 'read_followup' ? ['id'] : ['state']);
-  const items = list(owner).items.filter(i => !threadId || rozDb.thread(owner,threadId).followupId===i.id);
+  const items = list(owner).items.filter(i => threadId
+    ? rozDb.thread(owner, threadId).followupId === i.id
+    : !i.source.threadId);
   if (name === 'list_followups') {
     const state = args.state === undefined ? 'open' : args.state;
     if (state !== 'all' && state !== 'open' && state !== 'snoozed') fail();

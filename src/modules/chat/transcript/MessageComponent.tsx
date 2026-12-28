@@ -120,7 +120,8 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
       : undefined),
     [isExporting, message, onOpenQuoteSource],
   );
-  const messageAction = useContext(ChatHostExtensionContext)?.messageAction;
+  const host = useContext(ChatHostExtensionContext);
+  const messageAction = host?.messageAction;
   const hostAction = !isExporting && !message.isThinking && !message.isToolUse && !message.isStreaming &&
     !message.isLocalCommand && !message.isLocalCommandStdout && !message.sideQuestion &&
     !message.toolResult && messageAction?.(message);
@@ -225,6 +226,7 @@ const MessageComponent = memo(({ toolAnchors = true, hideAuthor, children, messa
             {userCopyContent.trim().length > 0 || (!message.images?.length && !message.files?.length) ? (
               <div className="group max-w-full rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-3 py-2 text-foreground shadow-sm dark:bg-gray-800/60 sm:px-4">
                 <div dir="auto" className="break-words font-chat text-sm">
+                  {!isExporting && host?.messageHeader?.(message)}
                   <Markdown
                     breaks
                     className="prose prose-sm max-w-none font-chat dark:prose-invert"

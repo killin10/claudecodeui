@@ -61,15 +61,20 @@ export function useChatHostIntegration({
 }: UseChatHostIntegrationParams) {
   const hostExtension = useContext(ChatHostExtensionContext);
 
+  const reference = hostExtension?.draftReference;
+  // Cards, inspector quotes and task deep links all enter the composer here.
+  const replaceReference = reference?.removePrefix ? reference.accepted : undefined;
   const quoteIntoComposer = useCallback((transform: (current: string) => string) => {
+    replaceReference?.();
     setInput(transform);
     textareaRef.current?.focus();
-  }, [setInput, textareaRef]);
+  }, [replaceReference, setInput, textareaRef]);
 
-  const reference = hostExtension?.draftReference;
   useEffect(() => {
-    if (reference) textareaRef.current?.focus();
-  }, [reference, textareaRef]);
+    if (!reference) return;
+    if (reference.removePrefix) setInput(reference.removePrefix);
+    textareaRef.current?.focus();
+  }, [reference, setInput, textareaRef]);
 
   const pendingComposerTransform = hostExtension?.pendingComposerTransform;
   const onComposerTransformApplied = hostExtension?.onComposerTransformApplied;
@@ -111,16 +116,19 @@ export function useChatHostIntegration({
   // Resolve by the same stable row keys as transcript search. A streaming tail
   // should not restart the lazy-row timer if the resolved key has not changed.
   const matches = request?.matches;
+  const chooseMatch = request?.chooseMatch;
   const { nativeKey, outsideWindow } = useMemo(() => {
     if (!matches) return {};
     const candidates = chatMessages.filter(matches);
-    if (candidates.length > 1) return {};
-    const target = candidates[0];
+    if (candidates.length > 1 && !chooseMatch) return {};
+    const target = chooseMatch && candidates.length
+      ? chooseMatch(candidates, hasHiddenEarlierMessages ? chatMessages[0] : undefined)
+      : candidates[0];
     return {
       nativeKey: target && transcriptRowKeys(chatMessages)[chatMessages.indexOf(target)],
       outsideWindow: hasHiddenEarlierMessages && (!target || !visibleMessages.includes(target)),
     };
-  }, [chatMessages, hasHiddenEarlierMessages, matches, visibleMessages]);
+  }, [chatMessages, hasHiddenEarlierMessages, matches, chooseMatch, visibleMessages]);
 
   const key = hostExtension?.timelineNavigationKey ?? request?.key ?? activeTimelineAnchorId;
   // A retained event hash must not restart a completed lookup.
@@ -206,6 +214,7 @@ export function useChatHostIntegration({
   return {
     timeline,
     applyQuotePrefix: hostExtension?.applyQuotePrefix,
+    replaceReference,
     renderHostEvent: hostRenderTimelineEvent ? renderHostTimelineEvent : undefined,
   };
 }

@@ -207,7 +207,9 @@ export const sessionDraftsDb = {
     const db = getConnection();
     return db.transaction(() => {
       const waiting = readStoredQueuedMessage(userId, scope);
-      if (waiting && (isSlashCommand(waiting) || isSlashCommand(message))) {
+      // Two independent sends cannot share a single reply target.
+      if (waiting && (isSlashCommand(waiting) || isSlashCommand(message)
+        || waiting.options?.rozMessageReply || message.options?.rozMessageReply)) {
         return null;
       }
       const queuedMessage = waiting ? mergeQueuedMessages(waiting, message) : message;

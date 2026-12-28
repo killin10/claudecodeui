@@ -5,13 +5,13 @@ import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import type { RozArchivedMainPage } from '@shared/roz';
 
 function mergePage(previous: RozArchivedMainPage, page: RozArchivedMainPage, older: boolean): RozArchivedMainPage {
-  if (older) return { before: page.before, turns: [...page.turns, ...previous.turns] };
+  if (older) return { native: previous.native, before: page.before, turns: [...page.turns, ...previous.turns] };
   // A late settlement from an old executor can change the newest archive page.
   // Preserve paged-in rows only when the two windows overlap (never leave a gap).
   const first = page.turns[0]?.id;
   const overlap = previous.turns.findIndex(turn => turn.id === first);
   if (overlap < 0 || page.before === null) return page;
-  return { before: previous.before, turns: [...previous.turns.slice(0, overlap), ...page.turns] };
+  return { native: page.native, before: previous.before, turns: [...previous.turns.slice(0, overlap), ...page.turns] };
 }
 
 /** The bridge is keyed by native session. Archive pages never enter the chat store. */
@@ -72,8 +72,9 @@ export function useArchivedMainTurns(session: string, threadId?: string) {
     onRefresh: () => setRequest({}),
     disconnectedPollMs: 30_000,
     onEvent(event, refresh) {
-      if (event.kind === 'websocket_reconnected' ||
-          (event.kind === 'roz_main_turn_settled' && (event.threadId === undefined || event.threadId === (threadId ?? null)) && event.sessionId !== session)) refresh();
+      if (event.kind === 'websocket_reconnected' || event.kind === 'roz_followups_changed' ||
+          (event.kind === 'roz_message_reply_accepted' && event.sessionId === session) ||
+          (event.kind === 'roz_main_turn_settled' && (event.threadId === undefined || event.threadId === (threadId ?? null)))) refresh();
     },
   });
 

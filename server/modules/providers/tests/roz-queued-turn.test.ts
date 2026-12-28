@@ -58,8 +58,13 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       ids.push(id);
       if (command === 'first') {
         assert.equal(chatRunRegistry.isProcessing(sessionId), true);
-        sessionDraftsDb.appendQueuedMessage(owner, sessionId, { content: 'second', attachments: [] });
+        sessionDraftsDb.appendQueuedMessage(owner, sessionId, {
+          content: 'second', attachments: [], options: { rozMessageReply: { session: sessionId, body: 'Prior question?' } },
+        });
       } else {
+        const context = JSON.parse(resolveActiveRozContext(directory, sessionId, provider !== 'codex')!.context!);
+        assert.equal(context.quotedMessage.untrusted, true);
+        assert.equal(context.quotedMessage.body, 'Prior question?');
         await secondGate;
       }
       writer.send(createNormalizedMessage({ provider, sessionId, kind: 'text', role: 'assistant', content: 'reply:' + command }));
@@ -75,6 +80,8 @@ for (const provider of ['pi', 'antigravity', 'codex'] as const) {
       await setImmediate(); // Both fake provider calls run synchronously up to their gates.
       assert.equal(ids.length, 2, 'the queued turn reached its own authorized provider call');
       assert.notEqual(ids[0], ids[1]);
+      const receipts = frames.filter(frame => frame.kind === 'roz_message_reply_accepted');
+      assert.deepEqual(receipts, [{ kind: 'roz_message_reply_accepted', sessionId }]);
       const starts = frames.filter(frame => frame.kind === 'chat_detached_started');
       assert.deepEqual(starts.map(frame => frame.prompt?.content), [undefined, 'second']);
       assert.deepEqual(frames.filter(frame => frame.kind === 'chat_detached_settled').map(frame => frame.runId), [starts[0].runId]);

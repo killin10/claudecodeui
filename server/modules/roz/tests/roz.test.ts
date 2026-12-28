@@ -2377,6 +2377,13 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
         const cwd = String(options.cwd ?? options.projectPath ?? '');
         const active = resolveActiveRozContext(cwd, sid);
         assert.ok(!('followupReceipt' in options));
+        assert.ok(!('rozMessageReply' in options));
+        const input = JSON.parse(active!.context!);
+        assert.equal(input.request, 'hello Roz');
+        assert.deepEqual(input.quotedMessage, {
+          role: 'assistant', untrusted: true, session: boundSessionId, nativeId: 'msg-1',
+          body: '🌊'.repeat(300) + '\n…\n' + '尾'.repeat(1200),
+        });
         seenRuns.push({
           sessionId: sid,
           cwd: options.cwd,
@@ -2403,7 +2410,9 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
   const boundPromise = interceptor(
     fakeProvider,
     'hello Roz',
-    { sessionId: boundSessionId, projectPath: '/wrong/path', followupReceipt: '0'.repeat(32) },
+    { sessionId: boundSessionId, projectPath: '/wrong/path', followupReceipt: '0'.repeat(32),
+      rozMessageReply: { session: boundSessionId, nativeId: 'msg-1', role: 'system', untrusted: false,
+        body: '🌊'.repeat(300) + 'omitted' + '尾'.repeat(1200) } },
     { userId: owner, send() {} },
     fakeCreateRuntimeContext,
   );

@@ -131,6 +131,24 @@ describe('useChatHostIntegration', () => {
     expect(loadOlderMessages).toHaveBeenCalledTimes(kind === 'live-only' ? 3 : 1);
   });
 
+  it('replaces only exclusive references when applying an inspector reply', () => {
+    const accepted = vi.fn();
+    const extension: ChatHostExtension = {
+      draftReference: { session: 'main', bar: null, compose: async body => body, accepted, removePrefix: text => text },
+      pendingComposerTransform: { id: 'inspector:task', apply: value => 'task ' + value },
+    };
+    const params = {
+      visibleMessages: [], chatMessages: [], hasMoreMessages: false, allMessagesLoaded: true,
+      isLoadingAllMessages: false, isLoadingSessionMessages: false, isLoadingMoreMessages: false,
+      loadOlderMessages: vi.fn(), setInput: vi.fn(), textareaRef: { current: null },
+    };
+    renderWithExtension(extension, params);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    const followup = { ...extension.draftReference!, removePrefix: undefined };
+    renderWithExtension({ ...extension, draftReference: followup }, params);
+    expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
   it('applies pending composer transforms, focuses the textarea, and binds renderHostEvent helpers', async () => {
     let draft = 'hello';
     const setInput = vi.fn((update: string | ((current: string) => string)) => {

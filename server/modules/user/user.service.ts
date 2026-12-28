@@ -232,8 +232,8 @@ export function createUserService(dependencies: UserDependencies) {
      * waiting there is kept and this one is added after it, so a burst of
      * follow-ups all reach the provider, in order, as the next turn.
      *
-     * A slash command is the one exception: it only works as a turn of its
-     * own, so it is refused rather than merged, and the composer keeps it.
+     * Commands and scoped replies require their own turn. Refuse instead of silently
+     * discarding or applying a reply target to unrelated text.
      */
     appendQueuedMessage(userId: number, scopeInput: unknown, queuedMessageInput: unknown) {
       const scope = readDraftScope(scopeInput);
@@ -241,7 +241,7 @@ export function createUserService(dependencies: UserDependencies) {
       const result = dependencies.drafts.appendQueuedMessage(userId, scope, message);
       if (!result) {
         throw new AppError(
-          'A slash command runs as a turn of its own, so it cannot be combined with the queued message. '
+          'A slash command or a quoted reply cannot be combined with the queued message. '
             + 'Send it after the queued message has gone.',
           { code: 'QUEUED_MESSAGE_NOT_COMBINABLE', statusCode: 409 },
         );

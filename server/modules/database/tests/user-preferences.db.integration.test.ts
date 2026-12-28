@@ -212,6 +212,18 @@ test('follow-ups queued while one waits are appended in order, not overwritten',
   });
 });
 
+test('queued replies never combine with other messages in either order', async () => {
+  await withDatabase(() => {
+    const plain = { content: 'different question', attachments: [] };
+    const reply = { content: 'ok', options: { rozMessageReply: { session: 'one', body: 'original' } }, attachments: [] };
+    for (const [scope, first, second] of [['one', reply, plain], ['two', plain, reply]] as const) {
+      sessionDraftsDb.appendQueuedMessage(USER_ID, scope, first);
+      assert.equal(sessionDraftsDb.appendQueuedMessage(USER_ID, scope, second), null);
+      assert.deepEqual(queuedIn(scope), first);
+    }
+  });
+});
+
 test('a follow-up queued after the dispatcher claimed the waiting message is queued on its own', async () => {
   await withDatabase(() => {
     sessionDraftsDb.appendQueuedMessage(USER_ID, 'session-a', { content: 'A', attachments: [] });

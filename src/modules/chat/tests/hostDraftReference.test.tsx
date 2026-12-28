@@ -77,6 +77,23 @@ function composer(loading = false, host = true) {
   return { args, sendMessage, view, compose, accepted, submit, type, extension };
 }
 
+test.each([true, false])('host metadata follows a plain draft without entering its text (busy: %s)', async busy => {
+  const { args, sendMessage, compose, extension, submit, view } = composer(busy);
+  const options = { rozMessageReply: { body: 'original', session: 'one' } };
+  extension.draftReference!.options = options;
+  extension.restoreReference = vi.fn();
+  compose.mockImplementation(async value => value);
+  vi.mocked(appendQueuedMessage).mockImplementationOnce(async (_key, draft) => ({ queuedMessage: draft, appended: false }) as never);
+  await submit();
+  const sent = busy ? view.result.current.queuedDraft : sendMessage.mock.calls[0][0];
+  expect(sent.content).toBe('draft');
+  expect(sent.options).toMatchObject(options);
+  if (busy) {
+    act(() => view.result.current.editQueuedDraft());
+    expect(extension.restoreReference).toHaveBeenCalledWith(expect.objectContaining(options));
+  } else expect(args.addMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'draft', hostReference: options }));
+});
+
 test('host attaches once only on successful ordinary send, never on a queued retry', async () => {
   const { sendMessage, compose, accepted, submit, view } = composer();
   sendMessage.mockReturnValueOnce(false);

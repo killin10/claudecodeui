@@ -1081,10 +1081,9 @@ export function useChatComposerState({
           console.error('Failed to queue message:', error);
           addMessage({
             type: 'error',
-            // A slash command is refused by design, and the reason is said in
-            // the user's language; any other failure shows the server's text.
             content: error instanceof ApiRequestError && error.code === 'QUEUED_MESSAGE_NOT_COMBINABLE'
-              ? t('input.queue.notCombinable')
+              ? t(durableDraft.options?.rozMessageReply || queuedDraft?.options?.rozMessageReply
+                ? 'roz:replyQueueConflict' : 'input.queue.notCombinable')
               : `Failed to queue message: ${message}`,
             timestamp: new Date(),
           });
@@ -1136,7 +1135,7 @@ export function useChatComposerState({
           : queuedCard.attachments,
       }));
     },
-    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, setIsUserScrolledUp, t],
+    [addMessage, queuedDraft, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, setIsUserScrolledUp, t],
   );
 
   // Every change to the pending steers goes through here so the ref the
@@ -1361,7 +1360,8 @@ export function useChatComposerState({
       const queue = async (target: string | null, uploadedAttachments: unknown[], options: QueuedDraft['options']) => {
         const content = reference ? await compose() : currentInput;
         if (content === null) return;
-        await queueMessage({ content, attachments: currentAttachments, uploadedAttachments, options }, target,
+        const snapshot = reference?.options ? { ...options, ...reference.options } : options;
+        await queueMessage({ content, attachments: currentAttachments, uploadedAttachments, options: snapshot }, target,
           { submittedScope, submittedRevision, original: currentInput, accepted: reference?.accepted });
       };
 
@@ -1571,6 +1571,7 @@ export function useChatComposerState({
       const userMessage: ChatMessage = {
         type: 'user',
         content: outgoing,
+        ...(reference?.options && { hostReference: reference.options }),
         images: attachmentRecords.filter(isImageAttachment),
         files: attachmentRecords.filter((attachment) => !isImageAttachment(attachment)),
         timestamp: new Date(),
@@ -1585,7 +1586,7 @@ export function useChatComposerState({
         sessionId: targetSessionId,
         ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
         content: outgoing,
-        options: { ...sendOptions, attachments: uploadedAttachments },
+        options: { ...sendOptions, ...reference?.options, attachments: uploadedAttachments },
       };
       // Host validation can outlast a connection. A refused socket write must not
       // clear the draft, echo it, or mark the session as processing.
@@ -1794,11 +1795,12 @@ export function useChatComposerState({
       clearQueuedMessage(queuedDraftSessionRef.current);
     }
     setQueuedDraft(null);
+    host?.restoreReference?.(queuedDraft.options);
     setInput(queuedDraft.content);
     inputValueRef.current = queuedDraft.content;
     setAttachedFiles(queuedDraft.attachments);
     textareaRef.current?.focus();
-  }, [queuedDraft]);
+  }, [host, queuedDraft, setInput]);
 
   const deleteQueuedDraft = useCallback(() => {
     if (queuedDraftSessionRef.current) {

@@ -412,6 +412,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
       // Keep React row identity stable while streamed text and tool details change.
       id: msg.id,
       displayText: msg.displayText,
+      hostReference: msg.hostReference,
       commandName: msg.commandName,
       commandMessage: msg.commandMessage,
       commandArgs: msg.commandArgs,

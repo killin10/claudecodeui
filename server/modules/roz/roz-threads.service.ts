@@ -17,7 +17,7 @@ import type {
   RozThreadSource,
 } from '../../../shared/roz.js';
 
-import { mainPresence, taskEvents } from './roz-events.js';
+import { attachReplies, mainPresence, taskEvents } from './roz-events.js';
 import { followups } from './roz-followups.service.js';
 import { afterCommit, bounded, command, rozService } from './roz.service.js';
 
@@ -75,7 +75,7 @@ function selected(owner: number, source: RozThreadSource | null) {
     excerpt,
     taskId: task?.id,
     artifacts,
-    href: kind === 'task_delivery' ? '/roz#roz-event-' + ref : '/roz?message=' + ref,
+    href: kind === 'task_delivery' ? '/roz#roz-event-' + ref : `/roz?${'threadId' in row && row.threadId ? 'thread=' + row.threadId + '&' : ''}message=${ref}`,
   };
 }
 
@@ -228,6 +228,7 @@ function history(owner: number, id: string, before: number): RozThreadHistory {
   rozDb.thread(owner, id);
   const rows = rozDb.listMessages(owner, '', before, 101, id);
   const entries = rows.slice(-100);
+  attachReplies(owner, id, entries);
   const cards = new Map(
     entries.length ? taskEvents(owner, entries[0].id - 1, id, before - 1).map((e) => [e.id, e]) : [],
   );

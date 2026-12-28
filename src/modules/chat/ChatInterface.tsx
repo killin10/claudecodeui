@@ -625,7 +625,7 @@ function ChatInterface({
       defaultValue: PROVIDER_DISPLAY_NAMES[provider as LLMProvider] ?? provider,
     });
 
-  const { timeline, renderHostEvent, applyQuotePrefix } = useChatHostIntegration({
+  const { timeline, renderHostEvent, applyQuotePrefix, replaceReference } = useChatHostIntegration({
     visibleMessages,
     chatMessages,
     hasMoreMessages,
@@ -645,12 +645,13 @@ function ChatInterface({
 
   const handleQuoteInReply = useCallback((selectedText: string, prefix?: string) => {
     const quoteBlock = buildQuoteBlock(selectedText);
+    if (prefix && applyQuotePrefix) replaceReference?.();
     setInput((previous) => {
       const draft = prefix && applyQuotePrefix ? applyQuotePrefix(previous, prefix) : previous;
       return appendQuoteToDraft(draft, quoteBlock);
     });
     focusComposerAfterQuote(quoteBlock);
-  }, [applyQuotePrefix, focusComposerAfterQuote, setInput]);
+  }, [applyQuotePrefix, focusComposerAfterQuote, replaceReference, setInput]);
 
   if (!selectedProject) {
     return (

@@ -955,6 +955,55 @@ export const rozTasksDb = {
     ).reverse();
   },
 
+  // Only a durable assistant row in this conversation may supply an archive quote.
+  replySource(owner: number, threadId: string | null, id: number) {
+    return getConnection().prepare(`SELECT body FROM roz_timeline_entries
+      WHERE owner=? AND thread_id IS ? AND id=? AND entry_kind='message' AND role='assistant'
+        AND stream_task_id IS NULL AND subject_task_id IS NULL`).pluck().get(owner, threadId, id) as string | undefined;
+  },
+
+  // A provider can split a turn around tools. Pin a future archive jump only when
+  // one settled turn contains the selected part, never by a guessed timeline id.
+  nativeReplyId(owner: number, binding: string, head: string, tail: string) {
+    const rows = getConnection().prepare(`SELECT e.id FROM roz_runs r
+      JOIN roz_timeline_entries e ON e.owner=r.owner AND e.run_id=r.id
+      WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
+        AND e.role='assistant' AND e.entry_kind='message' AND e.stream_task_id IS NULL
+        AND e.subject_task_id IS NULL AND instr(e.body,?) AND instr(e.body,?) LIMIT 2`)
+      .pluck().all(owner, binding, head, tail) as number[];
+    return rows.length === 1 ? rows[0] : undefined;
+  },
+
+  // Native history has provider-specific ids. Only load the current binding, never another thread.
+  nativeTurns(owner: number, binding: string, includeAssistant: boolean) {
+    // Separate indexed joins: a combined OR can scan the whole feed for every run.
+    const join = (user: boolean) => `
+      FROM roz_runs r JOIN roz_sessions s ON s.owner=r.owner AND s.id=r.roz_session_id
+      JOIN roz_timeline_entries e ON ${user ? "e.id=r.revision AND e.role='user'" : "e.run_id=r.id AND e.role='assistant'"}
+      WHERE r.owner=@owner AND r.roz_session_id=@binding AND r.kind='main' AND r.task_id IS NULL
+        AND e.owner=r.owner AND e.thread_id IS s.thread_id AND e.stream_task_id IS NULL
+        AND e.subject_task_id IS NULL AND e.entry_kind='message'`;
+    return getConnection().prepare(`
+      SELECT e.id, e.role, e.body, e.created_at AS created,
+        CASE WHEN instr(r.input,'"quotedMessage":') AND json_valid(r.input)
+          THEN json_extract(r.input,'$.quotedMessage') END AS reply
+      ${join(true)}
+      UNION ALL SELECT e.id, e.role, e.body, e.created_at, NULL ${join(false)} AND @includeAssistant
+    `).iterate({ owner, binding, includeAssistant: Number(includeAssistant) }) as Iterable<{
+      id: number; role: 'user' | 'assistant'; body: string; created: string; reply: string | null;
+    }>;
+  },
+
+  // Rehydrate headers only for the visible archive page, never into replayed model history.
+  archivedReplies(owner: number, threadId: string | null, first: number, last: number) {
+    return getConnection().prepare(`
+      SELECT r.revision AS id, json_extract(r.input,'$.quotedMessage') AS reply
+      FROM roz_runs r JOIN roz_sessions s ON s.id=r.roz_session_id AND s.owner=r.owner
+      WHERE r.owner=? AND s.thread_id IS ? AND r.kind='main' AND r.task_id IS NULL
+        AND r.revision BETWEEN ? AND ? AND json_valid(r.input) AND json_type(r.input,'$.quotedMessage')='object'
+    `).all(owner, threadId, first, last) as Array<{ id: number; reply: string }>;
+  },
+
   // Legacy main rows have no run_id. Each interactive run's revision is its user
   // entry ID: the first native turn is an exclusive boundary, even for identical text.
   listArchivedMainTurns(owner: number, generation: number, before: number, limit: number, threadId: string | null = null): RozArchivedMainTurn[] {

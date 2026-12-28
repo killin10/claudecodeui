@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Bookmark, Lock, Quote } from 'lucide-react';
 
+import { ReplyHeader } from '@/modules/roz/MessageReplyHeader';
+import { highlightTranscriptTarget } from '@/shared/utils';
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
 import { useThreads } from '@/modules/roz/context/ThreadContext';
@@ -28,7 +30,7 @@ export function ThreadSource({ thread }: { thread: RozThreadDetail }) {
   const body = <>
     <Quote size={15} className="shrink-0 text-teal-600" />
     <div className="min-w-0 flex-1 border-s-2 border-teal-600/40 ps-2">
-      <div className="truncate font-semibold" dir="auto">{t(source.kind === 'followup' ? 'threadFollowups' : 'threadMain')} · {material.title}</div>
+      <div className="truncate font-semibold" dir="auto">{t(source.kind === 'followup' ? 'threadFollowups' : material.href?.includes('thread=') ? 'threadSide' : 'threadMain')} · {material.title}</div>
       <div className="truncate text-muted-foreground" dir="auto">{material.excerpt}</div>
     </div>
     {(href || openFollowup) && <><span className="hidden sm:inline">{t('followupLocate')}</span><ArrowUpRight size={15} /></>}
@@ -47,7 +49,7 @@ export function ThreadSource({ thread }: { thread: RozThreadDetail }) {
 }
 
 /** Standalone archive in RozPage: no native session, composer, or message mutation controls. */
-export function ArchivedThread({ thread }: { thread: RozThreadDetail }) {
+export function ArchivedThread({ thread, author }: { thread: RozThreadDetail; author: string }) {
   const { t } = useTranslation('roz');
   const threads = useThreads()!;
   const followups = useContext(FollowupsContext)!;
@@ -106,6 +108,11 @@ export function ArchivedThread({ thread }: { thread: RozThreadDetail }) {
             ? <section key={entry.id} id={'roz-event-' + entry.id}><RozTaskEventCard event={entry} /></section>
             : <div key={entry.id} id={'roz-message-' + entry.id}
               className={entry.role === 'user' ? 'ms-auto w-fit max-w-[90%] rounded-2xl bg-muted px-4 py-2' : ''}>
+              {entry.reply && <ReplyHeader target={entry.reply} author={author} onLocate={() => {
+                const ref = entry.reply?.entryId ?? entry.reply?.archiveId;
+                const row = ref && document.getElementById('roz-message-' + ref);
+                if (row) highlightTranscriptTarget(row);
+              }} />}
               <TaskMarkdown>{entry.body}</TaskMarkdown>
             </div>)}
       </div>

@@ -15,6 +15,7 @@ type Row = {
   closed_at: number | null;
   available: number;
   taskId: string | null;
+  threadId: string | null;
 };
 
 // Shared workspace visibility is insufficient: require the exact app ID and an explicit owner.
@@ -27,7 +28,7 @@ const validSession = `NOT EXISTS (
 // Historical task events survive deletion. A surviving id alone is not evidence of access.
 const sources = `FROM roz_timeline_entries e
   LEFT JOIN roz_tasks t ON t.id=e.subject_task_id AND t.owner=e.owner AND t.deletion=0
-  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.body<>''
+  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND (e.thread_id IS NULL OR @kind='main_message') AND e.body<>''
     AND ((@kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
       OR (@kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND t.id IS NOT NULL))`;
 
@@ -40,11 +41,11 @@ export const rozFollowupsDb = {
       : selector ? ['f.anchor_kind=? AND f.anchor_ref=?', selector.kind, selector.ref] : ['f.closed_at IS NULL'];
     return getConnection()
       .prepare(
-        `SELECT f.*, COALESCE(e.subject_task_id,t.id) AS taskId,
+        `SELECT f.*, e.thread_id AS threadId, COALESCE(e.subject_task_id,t.id) AS taskId,
         (e.id IS NOT NULL OR t.id IS NOT NULL OR s.session_id IS NOT NULL OR
           (f.anchor_kind='side_chat' AND EXISTS(SELECT 1 FROM roz_threads h WHERE h.owner=f.owner AND h.id=f.anchor_ref))) AS available
       FROM roz_followups f LEFT JOIN roz_timeline_entries e ON e.owner=f.owner
-      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.body<>''
+      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND (e.thread_id IS NULL OR f.anchor_kind='main_message') AND e.body<>''
       AND ((f.anchor_kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
         OR (f.anchor_kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND EXISTS (
           SELECT 1 FROM roz_tasks t WHERE t.owner=f.owner AND t.id=e.subject_task_id AND t.deletion=0)))
@@ -67,8 +68,8 @@ export const rozFollowupsDb = {
       return getConnection().prepare(query).get(owner, anchor.ref) as { body: string; taskId: string | null } | undefined;
     }
     return getConnection()
-      .prepare(`SELECT e.body, e.subject_task_id AS taskId ${sources} AND e.id=@ref`)
-      .get({ owner, ...anchor }) as { body: string; taskId: string | null } | undefined;
+      .prepare(`SELECT e.body, e.subject_task_id AS taskId, e.thread_id AS threadId ${sources} AND e.id=@ref`)
+      .get({ owner, ...anchor }) as { body: string; taskId: string | null; threadId: string | null } | undefined;
   },
 
   // The caller already resolved the owner-scoped source. Deliveries belong to the
@@ -87,20 +88,21 @@ export const rozFollowupsDb = {
       WHERE e.owner=? AND e.id=?`).get(owner, id) as {
         role: string; run_id: string | null; revision: number | null; binding: string | null;
       };
-    const question = `SELECT body,id FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL AND thread_id IS NULL
+    const question = `SELECT body,id FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL
+      AND thread_id IS (SELECT thread_id FROM roz_timeline_entries WHERE id=?)
       AND subject_task_id IS NULL AND entry_kind='message' AND role='user' AND id<?`;
     if (turn.role === 'assistant' && turn.run_id) {
-      return db.prepare(question + ' AND id=?').pluck().get(owner, id, turn.revision) as string | undefined;
+      return db.prepare(question + ' AND id=?').pluck().get(owner, id, id, turn.revision) as string | undefined;
     }
     if (turn.binding) {
       return db.prepare(question + ` AND id=(SELECT MAX(revision) FROM roz_runs
         WHERE owner=? AND roz_session_id=? AND kind='main' AND task_id IS NULL AND revision<?)`)
-        .pluck().get(owner, id, owner, turn.binding, id) as string | undefined;
+        .pluck().get(owner, id, id, owner, turn.binding, id) as string | undefined;
     }
     // Legacy messages have no binding. Do not borrow a question from a native run.
     return db.prepare(`SELECT body FROM (${question} ORDER BY id DESC LIMIT 1) AS legacy
       WHERE NOT EXISTS (SELECT 1 FROM roz_runs WHERE owner=? AND kind='main' AND revision=legacy.id)`)
-      .pluck().get(owner, id, owner) as string | undefined;
+      .pluck().get(owner, id, id, owner) as string | undefined;
   },
 
   followupState(owner: number, id: number) {
@@ -161,7 +163,7 @@ export const rozFollowupsDb = {
       FROM roz_timeline_entries e JOIN roz_runs r ON r.owner=e.owner AND
         ((e.role='user' AND r.revision=e.id) OR (e.role='assistant' AND r.id=e.run_id))
       JOIN roz_sessions s ON s.id=r.roz_session_id AND s.owner=e.owner AND s.task_id IS NULL
-      WHERE e.owner=? AND e.id=? AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS NULL
+      WHERE e.owner=? AND e.id=? AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS s.thread_id
         AND e.subject_task_id IS NULL AND r.kind='main' AND r.task_id IS NULL AND s.session_id IS NOT NULL
     `).get(owner, id) as { role: 'user' | 'assistant'; session: string; binding: string } | undefined;
   },
@@ -184,8 +186,8 @@ export const rozFollowupsDb = {
         `SELECT DISTINCT e.id, e.body, e.created_at
       FROM roz_runs r JOIN roz_timeline_entries e ON ${join} AND e.owner=r.owner
       WHERE r.owner=? AND r.roz_session_id=? AND r.kind='main' AND r.task_id IS NULL
-        AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS NULL AND e.subject_task_id IS NULL
-        AND e.role=? AND e.body<>'' AND e.id<? AND (? IS NULL OR r.submission_id=?)
+        AND e.entry_kind='message' AND e.stream_task_id IS NULL AND e.thread_id IS (SELECT thread_id FROM roz_sessions WHERE id=r.roz_session_id AND owner=r.owner)
+        AND e.subject_task_id IS NULL AND e.role=? AND e.body<>'' AND e.id<? AND (? IS NULL OR r.submission_id=?)
         AND (? IS NULL OR ${match})
       ORDER BY e.id DESC LIMIT 11`,
       )
