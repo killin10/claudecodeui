@@ -24,6 +24,11 @@ vi.mock('@/shared/context/WebSocketContext', () => ({ useOptionalWebSocket: () =
 const id = '11111111-1111-4111-8111-111111111111';
 const url = '/roz?thread=' + id;
 const thread = { id, title: 'Capacity', version: 3, archivedAt: null, followupId: null, followupVersion: null };
+const linkedItem = {
+  id: 5, title: 'Compare cost', version: 4, point: 'By region', state: 'open', updatedAt: Date.now(),
+  anchor: { kind: 'manual', ref: '5' }, source: { available: false, href: null },
+};
+const linkedThread = { ...thread, followupId: 5, followupVersion: 3 };
 const session = (sessionId: string) => Response.json({
   sessionId, execution: { provider: 'pi', model: 'default' }, details: { project: { projectId: 'p' } },
 });
@@ -90,6 +95,8 @@ it('labels unread messages separately from task counts on the matching Side Chat
   expect(badge.contains(side.getByText('2 active'))).toBe(false);
   expect(side.getByText('1 waiting')).toBeTruthy();
   expect(dialog.getByRole('button', { name: 'Main' })).toBeTruthy();
+  expect(dialog.queryByRole('group', { name: /Current conversation/ })).toBeNull();
+  expect(dialog.getByRole('button', { name: 'Archived' })).toBeTruthy();
 });
 
 it('keeps the switcher open while a newly selected thread finishes binding', async () => {
@@ -128,13 +135,76 @@ it('remounts the panel once per real rotation, not for a transient missing sessi
   }
 });
 
+it('offers actions directly for the current Side Chat and renames the selected version', async () => {
+  const rename = vi.spyOn(api.roz, 'renameThread').mockResolvedValue(Response.json({ ...thread, title: 'New name', version: 4 }));
+  mount(url);
+  await screen.findByLabelText('side');
+  fireEvent.click(menu());
+  const dialog = within(screen.getByRole('dialog'));
+  const actions = within(dialog.getByRole('group', { name: /Current conversation.*Capacity/ }));
+  expect(actions.getAllByRole('button').map(button => button.textContent)).toEqual(['Rename', 'Save as Follow-up', 'Archive']);
+  expect(dialog.queryByRole('button', { name: 'Side Chat actions' })).toBeNull();
+  fireEvent.click(actions.getByRole('button', { name: 'Rename' }));
+  const input = dialog.getByDisplayValue('Capacity');
+  fireEvent.change(input, { target: { value: ' New name ' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(rename).toHaveBeenCalledWith(id, expect.objectContaining({ version: 3, title: 'New name' }), expect.anything()));
+});
+
+it('keeps archive browsing separate and only offers two actions when Follow-ups are off', async () => {
+  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'off', items: [] }));
+  vi.mocked(api.roz.thread).mockImplementation(async () => Response.json(linkedThread));
+  const archive = vi.spyOn(api.roz, 'archiveThread');
+  mount(url);
+  await screen.findByLabelText('side');
+  fireEvent.click(menu());
+  const dialog = within(screen.getByRole('dialog'));
+  const actions = within(dialog.getByRole('group', { name: /Current conversation/ }));
+  expect(actions.getAllByRole('button').map(button => button.textContent)).toEqual(['Rename', 'Archive']);
+  expect(actions.getByRole('button', { name: 'Archive' }).matches(':disabled')).toBe(false);
+  fireEvent.click(dialog.getByRole('button', { name: 'Archived' }));
+  expect(dialog.queryByRole('group', { name: /Current conversation/ })).toBeNull();
+  expect(api.roz.threads).toHaveBeenCalledWith('archived', 0, expect.anything());
+  expect(archive).not.toHaveBeenCalled();
+});
+
+it('explains why archive is disabled before the linked Follow-up loads', async () => {
+  let resolve!: (response: Response) => void;
+  vi.mocked(api.roz.followups).mockImplementation(() => new Promise(done => { resolve = done; }));
+  vi.mocked(api.roz.thread).mockImplementation(async () => Response.json(linkedThread));
+  mount(url);
+  await screen.findByLabelText('side');
+  fireEvent.click(menu());
+  const archive = screen.getByRole('button', { name: 'Archive', description: /linked Follow-up/i });
+  expect(archive.matches(':disabled')).toBe(true);
+  await act(async () => resolve(Response.json({ mode: 'manual', items: [linkedItem] })));
+  expect(archive.matches(':disabled')).toBe(false);
+  expect(archive.hasAttribute('aria-describedby')).toBe(false);
+});
+
+it('keeps the saved Follow-up accessible but blocks archive after a failed refresh', async () => {
+  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'manual', items: [linkedItem] }));
+  vi.mocked(api.roz.thread).mockImplementation(async () => Response.json(linkedThread));
+  mount(url);
+  await screen.findByLabelText('side');
+  fireEvent.click(menu());
+  const actions = within(screen.getByRole('group', { name: /Current conversation/ }));
+  expect(actions.getByRole('button', { name: 'Archive' }).matches(':disabled')).toBe(false);
+  vi.mocked(api.roz.followups).mockRejectedValue(new Error('offline'));
+  act(() => [...listeners].forEach(listener => listener({ kind: 'roz_followups_changed' })));
+  const archive = await actions.findByRole('button', { name: 'Archive', description: /refresh the linked Follow-up/i });
+  expect(archive.matches(':disabled')).toBe(true);
+  fireEvent.click(actions.getByRole('button', { name: 'View Follow-up' }));
+  expect(within(await screen.findByRole('dialog')).getByText(linkedItem.title)).toBeTruthy();
+  expect(screen.queryByRole('textbox', { name: 'Discussion point' })).toBeNull();
+});
+
 it('requires a discussion point when adding a Side Chat to Follow-ups', async () => {
   const create = vi.spyOn(api.roz, 'createFollowup').mockResolvedValue(Response.json({ id: 13, version: 1, effect: 'created' }));
   mount(url);
   await screen.findByLabelText('side');
   fireEvent.click(menu());
-  fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Follow-up' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save as Follow-up' }));
   const point = await screen.findByRole('textbox', { name: 'Discussion point' });
   const submit = screen.getByRole('button', { name: 'Follow-up' });
   expect(point.hasAttribute('required')).toBe(true);
@@ -253,6 +323,10 @@ it('starts blank without sending, and reflects an archive in a second tab', asyn
   act(() => [...listeners].forEach(listener => listener({ kind: 'roz_thread_changed', threadId: id, change: 'archive' })));
   expect(screen.queryByRole('textbox')).toBeNull();
   await screen.findByText('Restore');
+  fireEvent.click(menu());
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.queryByRole('group', { name: /Current conversation/ })).toBeNull();
+  expect(dialog.getByRole('button', { name: 'Archived' })).toBeTruthy();
 });
 
 it('drains and deduplicates a full event page without changing read or model state', async () => {
@@ -267,11 +341,7 @@ it('drains and deduplicates a full event page without changing read or model sta
 });
 
 it('preserves a Main reference while opening the linked Side Chat and confirms the exact Follow-up', async () => {
-  const item = {
-    id: 5, title: 'Compare cost', version: 4, point: 'By region', state: 'open', updatedAt: Date.now(),
-    anchor: { kind: 'manual', ref: '5' }, source: { available: false, href: null },
-  };
-  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'manual', items: [item] }));
+  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'manual', items: [linkedItem] }));
   vi.mocked(api.roz.thread).mockImplementation(async () => Response.json({ ...thread, followupId: 5, followupVersion: 4 }));
   const create = vi.spyOn(api.roz, 'createThread').mockResolvedValue(Response.json(thread));
   const archive = vi.spyOn(api.roz, 'archiveThread');
@@ -288,26 +358,28 @@ it('preserves a Main reference while opening the linked Side Chat and confirms t
   }), expect.anything());
   expect(document.querySelector('[data-followup-reference]')).toBeNull();
   fireEvent.click(menu());
-  fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
-  fireEvent.click(screen.getByText('Archive'));
-  expect(within(screen.getByRole('dialog')).getByText(item.title)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+  expect(within(screen.getByRole('dialog')).getByText(linkedItem.title)).toBeTruthy();
   expect(archive).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Home'));
   await screen.findByLabelText('main');
-  await waitFor(() => expect(document.querySelector('[data-followup-reference]')?.textContent).toContain(item.title));
+  await waitFor(() => expect(document.querySelector('[data-followup-reference]')?.textContent).toContain(linkedItem.title));
 });
 
 it('shows blocking tasks without issuing a task command', async () => {
   const command = vi.spyOn(api.roz, 'taskCommand');
-  vi.spyOn(api.roz, 'archiveThread').mockResolvedValue(Response.json({ error: {
+  vi.mocked(api.roz.followups).mockImplementation(async () => Response.json({ mode: 'manual', items: [linkedItem] }));
+  vi.mocked(api.roz.thread).mockImplementation(async () => Response.json(linkedThread));
+  const archive = vi.spyOn(api.roz, 'archiveThread').mockResolvedValue(Response.json({ error: {
     message: 'Busy', details: { blockers: [{ taskId: 't', url: '/roz/tasks/t' }] },
   } }, { status: 409 }));
   mount(url);
   await screen.findByLabelText('side');
   fireEvent.click(menu());
-  fireEvent.click(screen.getByRole('button', { name: 'Side Chat actions' }));
-  fireEvent.click(screen.getByText('Archive'));
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+  expect(archive).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Confirm archive'));
+  expect(archive).toHaveBeenCalledWith(id, expect.objectContaining({ version: 3, followupId: 5, followupVersion: 4 }), expect.anything());
   await waitFor(() => expect(document.querySelector('[role="dialog"] a')?.getAttribute('href')).toBe('/roz/tasks/t'));
   expect(command).not.toHaveBeenCalled();
 });

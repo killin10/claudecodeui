@@ -52,6 +52,43 @@
 .roz-thread-menu {
   max-height: min(75dvh, 720px);
 }
+.roz-thread-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, hsl(var(--border)) 84%, hsl(var(--muted-foreground)));
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  transition-property: background-color, border-color, color;
+}
+.roz-thread-actions svg {
+  flex: none;
+}
+.roz-thread-actions button:disabled {
+  opacity: .46;
+  cursor: not-allowed;
+}
+.roz-thread-actions button:enabled:hover {
+  background: hsl(var(--muted));
+  border-color: color-mix(in srgb, hsl(var(--muted-foreground)) 45%, hsl(var(--border)));
+}
+.roz-thread-actions .is-saved {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / .07);
+  border-color: hsl(var(--primary) / .24);
+}
+.dark .roz-thread-actions .is-saved {
+  color: color-mix(in srgb, hsl(var(--primary)) 68%, hsl(var(--foreground)));
+}
+.roz-thread-actions button.is-saved:hover {
+  background: hsl(var(--primary) / .1);
+  border-color: currentColor;
+}
 .roz-page .roz-card-controls > * {
   min-height: 32px;
   display: inline-flex;
@@ -107,13 +144,23 @@
   .roz-header nav a { padding-inline: 4px; }
 }
 @media (max-width: 700px) {
-  .roz-thread-menu {
+  .roz-thread-actions button {
+    min-height: 44px;
+    gap: 4px;
+  }
+  .roz-thread-menu[role="dialog"] {
     inset: auto 0 0 !important;
     width: 100% !important;
-    max-width: 100%;
     max-height: 86dvh;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
     padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 360px) {
+  .roz-thread-actions button {
+    padding-inline: 2px;
+    font-size: 12px;
+    gap: 3px;
   }
 }

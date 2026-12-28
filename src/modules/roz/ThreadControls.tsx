@@ -1,6 +1,9 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Archive, ArrowLeft, Check, ChevronDown, GitFork, MessageCircle, Plus, X } from 'lucide-react';
+import {
+  Archive, ArrowLeft, Bookmark, BookmarkCheck, Check, ChevronDown, ChevronRight, FolderArchive,
+  GitFork, Info, MessageCircle, Pencil, Plus, X,
+} from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -21,11 +24,18 @@ import { taskDisplayStatus, type RozTask, type RozThread, type RozThreadDetail, 
 const row = 'flex min-h-12 w-full items-center gap-2 rounded-xl px-3 text-start text-sm hover:bg-muted disabled:opacity-50';
 const primary = 'rounded-lg bg-foreground px-3 py-2 text-sm font-medium text-background disabled:opacity-50';
 type Blocker = { taskId?: string; eventId?: number; url: string };
-type Mode = 'open' | 'archived' | 'more' | 'new' | 'rename' | 'archive' | 'blocked' | 'error' | 'missing';
+type Mode = 'open' | 'archived' | 'new' | 'rename' | 'archive' | 'blocked' | 'error' | 'missing';
 
-function ThreadList({ archived, change, close }: { archived: boolean; change: (mode: Mode) => void; close: () => void }) {
+function ThreadList({ archived, linkedId, change, close }: {
+  archived: boolean; linkedId?: number; change: (mode: Mode) => void; close: () => void;
+}) {
   const { t } = useTranslation('roz');
   const { threadId, thread, select, create } = useThreads()!;
+  const followups = useContext(FollowupsContext)!;
+  const archiveDisabled = !!thread?.followupId && (!followups.mode || followups.failed);
+  const FollowupIcon = linkedId ? BookmarkCheck : Bookmark;
+  const scopeId = useId();
+  const hintId = useId();
   const { active } = useMainPresence();
   const { mainPending, mainRunning } = useRozOverview();
   const archive = useArchivedThreads(archived);
@@ -49,7 +59,7 @@ function ThreadList({ archived, change, close }: { archived: boolean; change: (m
     </button>;
   }
   return <>
-    <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-muted-foreground/50 min-[701px]:hidden" />
+    <div className="mx-auto mb-1 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/50 min-[701px]:hidden" />
     <div className="flex items-center justify-between px-3 py-1">
       <h2 className="font-semibold">{t('threadSwitch')}</h2>
       <button className="p-2" aria-label={t('common:buttons.close')} onClick={close}><X size={16} /></button>
@@ -61,13 +71,44 @@ function ThreadList({ archived, change, close }: { archived: boolean; change: (m
         <button className="flex min-h-11 items-center gap-1 text-primary" onClick={create}><Plus size={14} />{t('threadNew')}</button>
       </div>
     </>}
-    {failed && <button className={row} onClick={load}>{t('common:buttons.retry')}</button>}
-    {!items ? !failed && <p className="p-3 text-xs">{t('common:status.loading')}</p>
-      : items.length ? items.map(item => entry(item.title, item.id, item.updatedAt))
-        : <p className="p-4 text-sm text-muted-foreground">{t(archived ? 'threadEmptyArchive' : 'threadEmpty')}</p>}
+    <div className="min-h-14 overflow-y-auto overscroll-contain">
+      {failed && <button className={row} onClick={load}>{t('common:buttons.retry')}</button>}
+      {!items ? !failed && <p className="p-3 text-xs">{t('common:status.loading')}</p>
+        : items.length ? items.map(item => entry(item.title, item.id, item.updatedAt))
+          : <p className="p-4 text-sm text-muted-foreground">{t(archived ? 'threadEmptyArchive' : 'threadEmpty')}</p>}
+    </div>
+    {!archived && thread && !thread.archivedAt && (
+      <div role="group" aria-labelledby={scopeId} className="mt-1 border-t px-3 pb-2 pt-3 max-[700px]:px-2 max-[360px]:px-1">
+        <div id={scopeId} className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <strong className="shrink-0 font-semibold">{t('threadCurrent')}</strong>
+          <span aria-hidden>·</span>
+          <bdi className="truncate" title={thread.title}>{thread.title}</bdi>
+        </div>
+        <div className={'roz-thread-actions grid gap-1.5 max-[360px]:gap-1 ' + (followups.active ? 'grid-cols-[auto_auto_auto]' : 'grid-cols-2')}>
+          <button onClick={() => change('rename')}><Pencil aria-hidden size={15} />{t('threadRename')}</button>
+          {followups.active && <button className={linkedId ? 'is-saved' : undefined} onClick={() => {
+            close();
+            if (linkedId) followups.show(linkedId);
+            else followups.capture({ kind: 'side_chat', ref: thread.id }, '', thread.title, true);
+          }}>
+            <FollowupIcon aria-hidden size={15} />
+            {t(linkedId ? 'threadViewFollowup' : 'threadSaveFollowup')}
+          </button>}
+          <button disabled={archiveDisabled} aria-describedby={archiveDisabled ? hintId : undefined} onClick={() => change('archive')}>
+            <Archive aria-hidden size={15} />{t('threadArchive')}
+          </button>
+        </div>
+        {archiveDisabled && <p id={hintId} className="mt-2 flex items-center gap-1.5 text-xs leading-[18px] text-muted-foreground">
+          <Info aria-hidden size={14} className="shrink-0" />
+          {t(followups.failed ? 'threadArchiveUnavailable' : 'threadArchiveLoading')}
+        </p>}
+      </div>
+    )}
     {!archived && <div className="mt-1 border-t pt-1">
-      {thread && !thread.archivedAt && <button className={row} onClick={() => change('more')}>{t('threadActions')}</button>}
-      <button className={row} onClick={() => change('archived')}><Archive size={16} />{t('threadArchived')}</button>
+      <button className={row + ' text-muted-foreground hover:text-foreground'} onClick={() => change('archived')}>
+        <FolderArchive aria-hidden size={16} />{t('threadArchived')}
+        <ChevronRight aria-hidden size={16} className="ms-auto rtl:rotate-180" />
+      </button>
     </div>}
   </>;
 }
@@ -194,12 +235,12 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
       }
     }
   }
-  const menu = mode === 'open' || mode === 'archived' || mode === 'more';
-  const width = mode === 'more' ? 224 : 388;
+  const menu = mode === 'open' || mode === 'archived';
+  const width = 388;
   const position = menu ? { width, top: (rect?.bottom ?? 50) + 6, left: Math.max(10, Math.min(rect?.left ?? 10, window.innerWidth - width - 10)) } : {};
   const title = mode === 'new' || mode === 'missing' ? t('threadNew') : mode === 'rename' ? t('threadRename')
     : mode === 'archive' ? t('threadConfirm') : mode === 'blocked' ? t('threadBlocked')
-    : mode === 'more' ? t('threadActions') : t('threadSwitch');
+    : t('threadSwitch');
   return <ThreadContext.Provider value={{ thread, threadId, busy, obscured: !!mode || followups.panel, select, create: () => show('new'),
     missing: () => show('missing'),
     open: (source, version, title) => void run('new', title, source, version),
@@ -208,19 +249,12 @@ export function ThreadProvider({ thread, threadId, retry, onSelectChat, tasks, c
     <Dialog open={!!mode} onOpenChange={open => { if (!open) close(); }}>
       <DialogContent aria-label={title} style={position}
         animationClassName="" wrapperClassName={menu ? 'z-[110] min-[701px]:[&>div:first-child]:bg-transparent min-[701px]:[&>div:first-child]:backdrop-blur-none' : 'z-[110]'}
-        className={'max-h-[86dvh] max-w-[calc(100vw-20px)] overflow-y-auto overscroll-contain rounded-2xl bg-card text-sm text-foreground shadow-xl ' +
-          (menu ? 'roz-thread-menu translate-x-0 translate-y-0 p-2' : 'w-[400px] space-y-4 p-5')}>
-        {mode === 'open' || mode === 'archived' ? <ThreadList key={mode} archived={mode === 'archived'} change={show} close={close} />
-          : mode === 'more' && thread ? <>
-            <button className={row} onClick={() => show('rename')}>{t('threadRename')}</button>
-            {followups.active && <button className={row} onClick={() => {
-              close();
-              if (linked) followups.show(linked.id);
-              else followups.capture({ kind: 'side_chat', ref: thread.id }, '', thread.title, true);
-            }}>{t(linked ? 'followupSaved' : 'followupSave')}</button>}
-            <button className={row} disabled={!!thread.followupId && (!followups.mode || followups.failed)}
-              onClick={() => show('archive')}>{t('threadArchive')}</button>
-          </> : <>
+        className={'overflow-y-auto overscroll-contain rounded-2xl bg-card text-sm text-foreground shadow-xl ' +
+          (menu ? 'roz-thread-menu flex max-w-full translate-x-0 translate-y-0 flex-col p-2'
+            : 'max-h-[86dvh] w-[400px] max-w-[calc(100vw-20px)] space-y-4 p-5')}>
+        {menu
+          ? <ThreadList key={mode} archived={mode === 'archived'} linkedId={linked?.id} change={show} close={close} />
+          : <>
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-semibold">{title}</h2>
               <button aria-label={t('common:buttons.close')} onClick={close}><X size={16} /></button>
