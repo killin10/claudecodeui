@@ -5,7 +5,18 @@ import { createInterface } from 'node:readline';
 // Standalone protocol peer, deliberately independent of the SDK/client under test.
 const mode = process.argv[2];
 const sessionId = 'native-fixture-id';
-let promptId;
+let promptId: number;
+const modelOption = {
+  id: 'model', name: 'Model', type: 'select', currentValue: 'fixture-default',
+  options: [{ value: 'fixture-default', name: 'Default' }, { value: 'model-high', name: 'Model (High)' }],
+};
+const tierOption = {
+  ...modelOption, currentValue: 'gemini-4-neon-low',
+  options: [{ group: 'gemini', name: 'Gemini', options: [
+    { value: 'gemini-4-neon-low', name: 'Neon (Low)' },
+    { value: 'gemini-4-neon-high', name: 'Neon (High)' },
+  ] }],
+};
 let prompts = 0;
 if (mode === 'warm-tree') {
   // Stand in for a nested MCP server that does not close on SIGTERM.
@@ -16,10 +27,10 @@ if (mode === 'warm-tree') {
   `], { stdio: 'ignore' });
 }
 appendFileSync('pids', process.pid + '\n');
-const send = frame => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`);
-const update = value => send({ method: 'session/update', params: { sessionId, update: value } });
-const chunk = text => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
-const finish = stopReason => send({ id: promptId, result: { stopReason } });
+const send = (frame: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`);
+const update = (value: object) => send({ method: 'session/update', params: { sessionId, update: value } });
+const chunk = (text: string) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const finish = (stopReason: string) => send({ id: promptId, result: { stopReason } });
 
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, result, params } = JSON.parse(line);
@@ -33,12 +44,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   switch (method) {
     case 'initialize':
       send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true },
-        mcpCapabilities: { http: mode !== 'assistant-no-http' }, sessionCapabilities: mode === 'assistant-resume' ? { resume: {} } : {},
+        mcpCapabilities: { http: mode !== 'assistant-no-http' }, sessionCapabilities: mode === 'assistant-resume' ? { resume: {} } : mode === 'fork' ? { fork: {} } : {},
         loadSession: mode.startsWith('warm') || mode === 'load' || mode === 'assistant-load' || mode.startsWith('load-effort') } } });
       break;
+    case 'session/fork':
+      send({ id, result: { sessionId, configOptions: [modelOption] } });
+      break;
     case 'session/new':
-      send({ id, result: { sessionId, configOptions: [{ id: 'model', name: 'Model', type: 'select',
-        currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] }] } });
+      send({ id, result: { sessionId, configOptions: [
+        mode === 'warm-empty' ? { ...modelOption, options: [] } : mode === 'warm-tiers' ? tierOption : modelOption,
+      ] } });
       break;
     case 'session/resume':
     case 'session/load':
@@ -49,7 +64,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           id,
           result: {
             configOptions: [
-              { id: 'model', name: 'Model', type: 'select', currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] },
+              modelOption,
               {
                 id: 'thought_level',
                 name: 'Thought level',
@@ -84,7 +99,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
         });
       } else {
-        send({ id, result: {} });
+        send({ id, result: mode === 'warm-missing' ? {} : { configOptions: [mode === 'warm-empty' ? tierOption : modelOption] } });
       }
       break;
     case 'session/set_config_option':
@@ -93,7 +108,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         id,
         result: {
           configOptions: [
-            { id: 'model', name: 'Model', type: 'select', currentValue: 'fixture-default', options: [{ value: 'fixture-default', name: 'Default' }] },
+            mode === 'warm-drop-catalog' ? { ...modelOption, options: [] } : modelOption,
             {
               id: params.configId,
               name: 'Thought level',
@@ -110,7 +125,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       break;
     case 'session/set_model':
-      if (!['model-high', 'neon-low'].includes(params.modelId)) throw new Error('Incorrect model');
+      if (!['model-high', 'neon-low', 'gemini-4-neon-high'].includes(params.modelId)) throw new Error('Incorrect model');
+      appendFileSync('model-updates', params.modelId + '\n');
       send({ id, result: {} });
       break;
     case 'session/set_mode':
@@ -120,7 +136,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'session/prompt':
       if (mode.startsWith('assistant-')) {
-        const text = params.prompt.map(block => block.text).join('\n');
+        const text = params.prompt.map((block: { text: string }) => block.text).join('\n');
         if (!text.includes('role instructions') || !text.includes('fresh context') || text.includes('fixture-turn')) {
           throw new Error('Incorrect assistant prompt');
         }

@@ -21,7 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function composer(loading = false, host = true) {
+function mountComposer(loading: boolean, host: boolean, scope?: string, sessionId = 'one') {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
@@ -31,12 +31,13 @@ function composer(loading = false, host = true) {
   const sendMessage = vi.fn();
   const accepted = vi.fn();
   const compose = vi.fn(async (body: string) => 'REF ' + body);
-  const extension: ChatHostExtension = { draftReference: { session: 'one', bar: <i />, compose, accepted } };
+  const extension: ChatHostExtension = { draftScope: scope, draftReference: { session: 'one', bar: <i />, compose, accepted } };
   const args: Parameters<typeof useChatComposerState>[0] = {
     selectedProject: { projectId: 'test', displayName: 'test', fullPath: '/project' },
     selectedSession: { id: 'one' },
     currentSessionId: 'one',
-    provider: 'pi',
+    provider: sessionId === 'one' ? 'pi' : 'antigravity',
+    supportsSteering: true,
     permissionMode: 'default',
     cyclePermissionMode: vi.fn(),
     resolvePermissionModeForProvider: () => 'default',
@@ -60,7 +61,7 @@ function composer(loading = false, host = true) {
         currentSessionId: session,
       }),
     {
-      initialProps: 'one',
+      initialProps: sessionId,
       wrapper: ({ children }) => (
         <ChatHostExtensionContext.Provider value={host ? extension : undefined}>
           {children}
@@ -69,12 +70,17 @@ function composer(loading = false, host = true) {
     },
   );
   const type = (body: string) => act(() => view.result.current.setInput(body));
-  type('draft');
   const submit = (queued?: Parameters<typeof view.result.current.handleSubmit>[1]) =>
     act(async () => {
       await view.result.current.handleSubmit({ preventDefault: vi.fn() } as never, queued);
     });
   return { args, sendMessage, view, compose, accepted, submit, type, extension };
+}
+
+function composer(loading = false, host = true) {
+  const mounted = mountComposer(loading, host);
+  mounted.type('draft');
+  return mounted;
 }
 
 test.each([true, false])('host metadata follows a plain draft without entering its text (busy: %s)', async busy => {
@@ -105,6 +111,7 @@ test('host attaches once only on successful ordinary send, never on a queued ret
   expect(accepted).toHaveBeenCalledTimes(1);
   await submit({ content: 'REF draft', attachments: [], uploadedAttachments: [] });
   expect(compose).toHaveBeenCalledTimes(2);
+  expect(readInputHistory('one')).toEqual(['draft']);
   expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'REF draft' }));
 });
 test('failed persistence restores plain text and keeps the reference; queue snapshots it once', async () => {
@@ -223,7 +230,7 @@ test('an edited turn does not carry a new reference', async () => {
   expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.edit-send', content: 'replacement' }));
   expect(accepted).not.toHaveBeenCalled();
 });
-test('logical host drafts survive binding rotation without crossing conversations', () => {
+test('logical host drafts survive binding rotation without crossing conversations', async () => {
   const { extension, type, view } = composer();
   extension.draftScope = 'roz:7:main';
   view.rerender('one');
@@ -233,7 +240,7 @@ test('logical host drafts survive binding rotation without crossing conversation
   expect(view.result.current.input).toBe('');
   type('Side only');
   extension.draftScope = 'roz:7:main';
-  view.rerender('new-binding');
+  await act(async () => { view.rerender('new-binding'); });
   expect(view.result.current.input).toBe('Main only');
   expect(readDraftText('roz:7:side')).toBe('Side only');
 });
@@ -254,6 +261,74 @@ test('a host upload finishing after unmount cannot dispatch or erase a newer dra
   await pending;
   expect(sendMessage).not.toHaveBeenCalled();
   expect(readDraftText('roz:7:side')).toBe('new');
+});
+
+test.each([
+  ['roz:7:main', 'direct'],
+  ['roz:7:side', 'queue'],
+  ['roz:7:side', 'steer'],
+  [undefined, 'direct'],
+] as const)('recall after reload: %s / %s saves the original before dispatch', async (scope, route) => {
+  const text = '  first line\nsecond line  ';
+  const key = scope ?? 'one';
+  const { args, view, sendMessage, type, submit } = mountComposer(route !== 'direct', Boolean(scope), scope);
+  type(text);
+  const seen: string[][] = [];
+  sendMessage.mockImplementation(() => { seen.push(readInputHistory(key)); });
+  vi.mocked(args.addMessage).mockImplementation(() => { seen.push(readInputHistory(key)); });
+  let pending: Promise<void> | undefined;
+  let release!: () => void;
+  if (route === 'queue') {
+    vi.mocked(appendQueuedMessage).mockImplementationOnce((_id, draft) => new Promise(resolve => {
+      seen.push(readInputHistory(key));
+      release = () => resolve({ queuedMessage: draft, appended: false } as never);
+    }));
+    await act(async () => { pending = view.result.current.handleSubmit({ preventDefault: vi.fn() } as never); });
+  } else if (route === 'steer') {
+    await act(async () => { await view.result.current.handleSendMenuChoice('steer'); });
+  } else {
+    await submit();
+  }
+  expect(seen.length).toBeGreaterThan(0);
+  for (const history of seen) expect(history).toEqual([text]);
+  expect(readDraftText(key)).toBe('');
+  if (scope) expect(readInputHistory('one')).toEqual([]);
+  view.unmount();
+  const next = mountComposer(false, Boolean(scope), scope, scope ? 'other-provider' : 'one');
+  expect(next.view.result.current.input).toBe('');
+  await act(async () => {
+    next.view.result.current.handleKeyDown({
+      key: 'ArrowUp', currentTarget: { value: '' }, preventDefault: vi.fn(),
+    } as never);
+  });
+  expect(next.view.result.current.input).toBe(text);
+  expect(next.sendMessage).not.toHaveBeenCalled();
+  if (pending) {
+    release();
+    await pending;
+  }
+});
+
+test.each(['direct', 'queue', 'steer'])('a failed history write keeps the draft and warns before %s', async route => {
+  const scope = 'roz:7:main';
+  const { args, view, sendMessage, type, submit } = mountComposer(route !== 'direct', true, scope);
+  type('keep me');
+  vi.mocked(appendQueuedMessage).mockClear();
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key === 'chat-input-history') throw new DOMException('full', 'QuotaExceededError');
+    write.call(this, key, value);
+  });
+  if (route === 'steer') {
+    await act(async () => { await view.result.current.handleSendMenuChoice('steer'); });
+  } else await submit();
+  expect(view.result.current.input).toBe('keep me');
+  expect(readDraftText(scope)).toBe('keep me');
+  expect(localStorage.getItem('chat-drafts')).toContain('keep me');
+  expect(view.result.current.pendingSteers).toEqual([]);
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(appendQueuedMessage).not.toHaveBeenCalled();
+  expect(args.addMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', content: expect.stringMatching(/history|历史/i) }));
 });
 
 test('a non-host chat still sends exactly the draft', async () => {

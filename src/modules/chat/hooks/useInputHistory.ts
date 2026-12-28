@@ -9,7 +9,7 @@ import { safeLocalStorage } from '@/modules/chat/utils/chatStorage';
  * walks forward again and finally restores whatever draft was in the box
  * before recall.
  *
- * History is kept per chat scope — the same session-or-`project:` key drafts
+ * History is kept per chat scope — the same logical, session or project key drafts
  * use — so recall only ever surfaces what was typed in the conversation being
  * looked at. It is a browser-local convenience (localStorage), deliberately
  * not synced through the preference store: what you retype on one device is
@@ -67,14 +67,16 @@ function appendInputHistory(scope: string, text: string): void {
   for (const stale of scopes.slice(0, Math.max(0, scopes.length - MAX_SCOPES))) {
     delete store[stale];
   }
-  safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  // The generic quota retry evicts chat-drafts and swallows failures. Here
+  // a failed write must leave that mirror intact and stop the submission.
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
 }
 
 type UseInputHistoryOptions = {
   /** Must also sync any send-time mirror (inputValueRef) with the new value. */
   setInput: (value: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement>;
-  /** The chat being composed into: a session id, or `project:<id>` before one exists. */
+  /** The logical host conversation, session ID or pre-allocation project draft. */
   scope: string | null;
 };
 
@@ -105,19 +107,18 @@ export function useInputHistory({ setInput, textareaRef, scope }: UseInputHistor
     navRef.current = null;
   }, [scope]);
 
-  /**
-   * `scopeOverride` is for the one send that outruns the prop: the first
-   * message of a brand-new chat allocates its session id mid-submit, and
-   * recording under that id puts the message in the history of the session
-   * the user is navigated to.
-   */
-  const recordSentMessage = useCallback((text: string, scopeOverride?: string | null) => {
-    navRef.current = null;
-    const targetScope = scopeOverride ?? scopeRef.current;
-    if (!targetScope || !text.trim()) {
-      return;
+  // Async sends supply the scope captured at submission, never the chat
+  // that happens to be open when an upload or allocation finishes.
+  const recordSentMessage = useCallback((text: string, targetScope = scopeRef.current): boolean => {
+    if (!text.trim()) return true;
+    if (!targetScope) return false;
+    try {
+      appendInputHistory(targetScope, text);
+    } catch {
+      return false;
     }
-    appendInputHistory(targetScope, text);
+    if (targetScope === scopeRef.current) navRef.current = null;
+    return true;
   }, []);
 
   const recall = useCallback(

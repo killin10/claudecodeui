@@ -4,6 +4,8 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
+import { readInputHistory } from '@/modules/chat/hooks/useInputHistory';
+import { readDraftText } from '@/shared/chatDrafts';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
 import type { LLMProvider, PermissionMode, Project, ProjectSession, SessionEstablishedContext } from '@/shared/types';
 
@@ -100,7 +102,7 @@ beforeEach(() => {
     if (String(url) === '/api/assets/files' && init?.method === 'POST') {
       return new Promise<Response>((resolve) => { pendingUploads.push({ resolve }); });
     }
-    return Promise.resolve(jsonResponse([]));
+    return Promise.resolve(jsonResponse(String(url).includes('capabilities') ? { success: true, data: { providers: [] } } : []));
   });
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
@@ -121,7 +123,11 @@ test('submitting again while the new chat\'s session is being created allocates 
     void view.result.current.handleSubmit({ preventDefault: () => undefined } as never);
     void view.result.current.handleSubmit(secondSubmit as never);
   });
+  assert.equal(readDraftText('project:project-1'), 'hello');
+  assert.deepEqual(readInputHistory('project:project-1'), []);
   await releaseCreates();
+  assert.deepEqual(readInputHistory('session-1'), ['hello']);
+  assert.equal(readDraftText('project:project-1'), '');
 
   assert.equal(createRequests(fetchMock).length, 1, 'one POST /api/providers/sessions');
   assert.deepEqual(established, ['session-1']);
@@ -133,6 +139,26 @@ test('submitting again while the new chat\'s session is being created allocates 
   // The ignored submit may come from the form: without this the browser would
   // run a native form submission and reload the page.
   assert.equal(secondSubmit.preventDefault.mock.calls.length, 1);
+});
+
+test('a failed history write also leaves the draft in the newly allocated chat', async () => {
+  const { view, established, chatSends } = renderNewChat();
+  await act(async () => { view.result.current.setInput('not yet sent'); });
+  const write = Storage.prototype.setItem;
+  const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (key === 'chat-input-history') throw new DOMException('denied', 'SecurityError');
+    write.call(this, key, value);
+  });
+  try {
+    await act(async () => { void view.result.current.handleSubmit({ preventDefault: vi.fn() } as never); });
+    await releaseCreates();
+    assert.deepEqual(chatSends(), []);
+    assert.deepEqual(established, ['session-1']);
+    view.rerender({ session: { id: 'session-1' } });
+    assert.equal(view.result.current.input, 'not yet sent');
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test('a failed session creation does not block the retry', async () => {

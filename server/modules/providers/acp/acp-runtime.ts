@@ -63,7 +63,7 @@ type AcpRuntimeOptions = {
   beforeNativeAccess?: (id: string) => void | Promise<void>;
   defaultModelId?: string;
   effortConfigId?: string;
-  resolveDefaultEffort?: (model?: string) => string | undefined | Promise<string | undefined>;
+  resolveDefaultEffort?: (model?: string, label?: string) => string | undefined | Promise<string | undefined>;
   mapPermissionMode?: (mode: string) => string;
 };
 
@@ -444,7 +444,7 @@ export class AcpRuntime implements IProviderRuntime {
 
   private async prepare(turn: ActiveTurn, nativeId: string, options: AnyRecord, transcript: AcpTranscript) {
     const defaultEffort = options.effort === 'default' && this.effortConfigId
-      ? await this.resolveDefaultEffort?.(options.model)
+      ? await this.resolveDefaultEffort?.(options.model, turn.client.modelLabel(options.model))
       : undefined;
     if (turn.cancelled) return;
     // A provider's default can change without changing the session's transport key.

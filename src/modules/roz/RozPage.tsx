@@ -220,7 +220,8 @@ function RozChatHostBridge({
       messageAction,
       messageHeader,
       restoreReference,
-      draftScope: owner ? 'roz:' + owner + ':' + (threadId ?? 'main') : undefined,
+      // Drafts and ↑ recall follow the conversation, not the current provider binding.
+      draftScope: owner ? `roz:${owner}:${threadId ?? 'main'}` : undefined,
       draftReference,
       readingHistory: {
         key: threadId ? 'roz:' + owner + ':' + threadId : 'roz-main:' + owner,

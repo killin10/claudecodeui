@@ -187,6 +187,7 @@
     "loading": "Loading…"
   },
   "input": {
+    "historySaveFailed": "Message not sent. Could not save input history. Your draft was kept. Check browser storage and try again.",
     "placeholder": "Type / for commands, @ for files, or ask {{provider}} anything...",
     "placeholderDefault": "Type your message...",
     "disabled": "Input disabled",

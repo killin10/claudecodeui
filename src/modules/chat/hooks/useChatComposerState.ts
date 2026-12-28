@@ -469,6 +469,14 @@ export function useChatComposerState({
     scope: draftScope,
   });
 
+  // A host can rotate its provider session. Capture its logical key in the
+  // submit's closure, while ordinary chats use the actual send destination.
+  const saveInputHistory = useCallback((text: string, target: string | null) => {
+    if (recordSentMessage(text, logicalScope ?? target)) return true;
+    addMessage({ type: 'error', content: t('input.historySaveFailed'), timestamp: Date.now() });
+    return false;
+  }, [addMessage, logicalScope, recordSentMessage, t]);
+
   const [queuedDraft, setQueuedDraft] = useState<QueuedDraft | null>(() => {
     if (typeof window === 'undefined' || !sessionKey) {
       return null;
@@ -1034,6 +1042,8 @@ export function useChatComposerState({
       original = durableDraft.content,
       accepted,
     }: { original?: string; accepted?: () => void; fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number } = {}) => {
+      // A refused steer already left the composer and was recorded then.
+      if (fromComposer && !saveInputHistory(original, queuedSessionKey ?? submittedScope)) return;
       const queuedFromOpenComposer = fromComposer && draftScopeRef.current === submittedScope;
       let clearedSubmittedText = false;
       // Attachments are not kept per chat: the queued ones leave even when another chat is
@@ -1111,10 +1121,6 @@ export function useChatComposerState({
       }
 
       accepted?.();
-      // Recorded under the session the message was queued FOR, and before
-      // the session-switch return below — the queued text must be
-      // recallable even when it dispatches without this composer.
-      recordSentMessage(durableDraft.content, queuedSessionKey);
       setIsUserScrolledUp(false);
 
       // The server owns dispatch after persistence. If the user changed
@@ -1135,7 +1141,7 @@ export function useChatComposerState({
           : queuedCard.attachments,
       }));
     },
-    [addMessage, queuedDraft, readInputRevision, recordSentMessage, resetCommandMenuState, setInput, setIsUserScrolledUp, t],
+    [addMessage, queuedDraft, readInputRevision, saveInputHistory, resetCommandMenuState, setInput, setIsUserScrolledUp, t],
   );
 
   // Every change to the pending steers goes through here so the ref the
@@ -1163,6 +1169,7 @@ export function useChatComposerState({
         addMessage({ type: 'error', content: t('input.steer.disconnected', { defaultValue: 'Reconnect before sending a steering message.' }), timestamp: Date.now() });
         return;
       }
+      if (!saveInputHistory(message.content, steerSessionKey)) return;
       const messageId = createSteerMessageId();
       updatePendingSteers((current) => [...current, {
         messageId,
@@ -1179,7 +1186,6 @@ export function useChatComposerState({
         content: message.content,
         options: { attachments: message.uploadedAttachments },
       });
-      recordSentMessage(message.content, steerSessionKey);
       setIsUserScrolledUp(false);
       // Attachments are not kept per chat: the steered ones leave even when another chat is open now.
       setAttachedFiles((files) => files.filter((file) => !message.attachments.includes(file)));
@@ -1198,7 +1204,7 @@ export function useChatComposerState({
         writeDraftText(submittedScope, '');
       }
     },
-    [addMessage, readInputRevision, recordSentMessage, resetCommandMenuState, sendMessage, setInput, setIsUserScrolledUp, t, updatePendingSteers],
+    [addMessage, readInputRevision, saveInputHistory, resetCommandMenuState, sendMessage, setInput, setIsUserScrolledUp, t, updatePendingSteers],
   );
 
   /**
@@ -1330,7 +1336,7 @@ export function useChatComposerState({
       if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
         if (currentInput.trimEnd() === '/clear' && onClearContext) {
           // A context reset belongs to CloudCLI even before the command menu has loaded.
-          recordSentMessage(currentInput);
+          if (!saveInputHistory(currentInput, submittedScope)) return;
           setInput('');
           inputValueRef.current = '';
           resetCommandMenuState();
@@ -1434,8 +1440,8 @@ export function useChatComposerState({
               } as SlashCommand)
             : undefined);
         if (matchedCommand && !isProviderCommand(matchedCommand)) {
+          if (!saveInputHistory(currentInput, submittedScope)) return;
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);
-          recordSentMessage(currentInput);
           setInput('');
           inputValueRef.current = '';
           setAttachedFiles([]);
@@ -1567,6 +1573,15 @@ export function useChatComposerState({
 
       const outgoing = reference ? await compose() : messageContent;
       if (outgoing === null) return;
+      // Persist the typed text, not the host-expanded payload, before any
+      // dispatch or echo. A queued re-dispatch must not reorder history.
+      if (!queuedSubmission && !saveInputHistory(currentInput, targetSessionId)) {
+        // Allocation has already navigated away from the project draft.
+        if (!sessionKey && !logicalScope && !readDraftText(targetSessionId)) {
+          writeDraftText(targetSessionId, currentInput);
+        }
+        return;
+      }
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
       const userMessage: ChatMessage = {
         type: 'user',
@@ -1627,11 +1642,6 @@ export function useChatComposerState({
       // Only this send's edit: an edit begun in another chat during the upload stays.
       setEditingAnchorId((current) => (current === editingAnchorId ? null : current));
 
-      // Recorded under the (possibly just-allocated) session id, so the first
-      // message of a new chat lands in the history of the session the user is
-      // navigated to. Queued drafts were recorded when they were queued; the
-      // consecutive-duplicate check keeps this second call a no-op.
-      recordSentMessage(currentInput, targetSessionId);
       // Attachments are not kept per chat, so only the ones just sent go.
       setAttachedFiles((files) => files.filter((file) => !currentAttachments.includes(file)));
       if (!stillOpen) {
@@ -1670,13 +1680,14 @@ export function useChatComposerState({
       provider,
       queueMessage,
       readInputRevision,
-      recordSentMessage,
+      saveInputHistory,
       resetCommandMenuState,
       scrollToBottom,
       selectedProject,
       sendMessage,
       sessionKey,
       addMessage,
+      setInput,
       setIsUserScrolledUp,
       slashCommands,
       steerIntoRunningTurn,

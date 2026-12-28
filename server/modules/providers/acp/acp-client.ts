@@ -21,17 +21,17 @@ type AcpConfigureOptions = {
 
 type SelectConfigOption = Extract<SessionConfigOption, { type: 'select' }>;
 
-function flattenSelectOptionValues(option: SelectConfigOption): Array<{ value: string; meta?: Record<string, unknown> | null }> {
-  const entries: Array<{ value: string; meta?: Record<string, unknown> | null }> = [];
-  for (const item of option.options) {
+function flattenSelectOptionValues(option: SelectConfigOption) {
+  const entries: Array<{ value: string; name: string; meta?: Record<string, unknown> | null }> = [];
+  for (const item of option.options ?? []) {
     if ('options' in item && Array.isArray(item.options)) {
       for (const nested of item.options) {
         if (typeof nested.value === 'string') {
-          entries.push({ value: nested.value, meta: nested._meta });
+          entries.push({ value: nested.value, name: nested.name, meta: nested._meta });
         }
       }
     } else if ('value' in item && typeof item.value === 'string') {
-      entries.push({ value: item.value, meta: item._meta });
+      entries.push({ value: item.value, name: item.name, meta: item._meta });
     }
   }
   return entries;
@@ -185,16 +185,53 @@ export class AcpClient {
     const result = await this.connection.agent.request('session/fork', { sessionId, cwd: this.cwd, mcpServers: [] }, this.deadline(60_000));
     if (!result || typeof result !== 'object' || !('sessionId' in result) || typeof result.sessionId !== 'string'
       || !result.sessionId.trim() || result.sessionId === sessionId) throw new Error('ACP did not create an independent session.');
+    // Side questions configure the fork directly, without calling open().
+    this.openedConfigOptions = 'configOptions' in result && Array.isArray(result.configOptions)
+      ? result.configOptions : undefined;
+    this.openedModel = this.readModel(this.openedConfigOptions);
     return result.sessionId;
   }
 
-  async configure(sessionId: string, options: AcpConfigureOptions = {}) {
-    let appliedModel = this.openedModel;
-    if (options.model && options.model !== options.defaultModelId) {
-      await this.connection.agent.request('session/set_model', { sessionId, modelId: options.model }, this.deadline(30_000));
-      appliedModel = options.model;
+  /** The runtime uses the advertised label to identify saved effort presets without a CLI probe. */
+  modelLabel(model?: string) {
+    const option = this.readSelectOption('model');
+    return model && option ? flattenSelectOptionValues(option).find(entry => entry.value === model)?.name : undefined;
+  }
+
+  private requireModelCatalog() {
+    // Only this connection's advertised choices count. currentValue can
+    // remain set even when agy failed to load the catalog.
+    const modelOption = this.readSelectOption('model');
+    const choices = modelOption ? flattenSelectOptionValues(modelOption) : [];
+    const models = new Set(choices.map(({ value }) => value).filter(value => value.trim()));
+    if (!models.size) {
+      // Throw before prompt. The runtime closes failed turns instead of
+      // parking them; closing here would look like a reconnectable disconnect.
+      throw new Error('ACP model catalog did not load. Check the connection and retry.');
     }
-    if (options.effort && options.effortConfigId) {
+    return models;
+  }
+
+  async configure(sessionId: string, options: AcpConfigureOptions = {}) {
+    const models = this.requireModelCatalog();
+    let appliedModel = this.openedModel;
+    let effortInModel = false;
+    if (options.model && options.model !== options.defaultModelId) {
+      let modelId = options.model;
+      if (!models.has(modelId)) {
+        // A picker family can represent several concrete agy presets. Never
+        // guess a level from the current model or the first advertised entry.
+        const tier = `${modelId}-${options.effort}`;
+        if (!options.effort || options.effort === 'default' || !models.has(tier)) {
+          throw new Error(`ACP model "${modelId}" is unavailable with this selection. Select a model and reasoning effort again.`);
+        }
+        modelId = tier;
+        effortInModel = true;
+      }
+      await this.connection.agent.request('session/set_model', { sessionId, modelId }, this.deadline(30_000));
+      appliedModel = modelId;
+    }
+    if (!effortInModel && options.effort && options.effortConfigId) {
       let targetEffort: string | undefined;
       if (options.effort === 'default') {
         const effortOption = this.readSelectOption(options.effortConfigId);
@@ -214,6 +251,8 @@ export class AcpClient {
         const { configOptions } = await this.connection.agent.request('session/set_config_option',
           { sessionId, configId: options.effortConfigId, value: targetEffort }, this.deadline(30_000));
         this.openedConfigOptions = configOptions;
+        // A hot turn can skip configure entirely. Never park an empty replacement snapshot.
+        this.requireModelCatalog();
         appliedModel = this.readModel(configOptions) ?? appliedModel;
         const applied = configOptions.find(option => option.id === options.effortConfigId);
         if (!applied || !('currentValue' in applied) || applied.currentValue !== targetEffort) {

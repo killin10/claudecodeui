@@ -28,6 +28,7 @@ import { AcpPermissions } from '@/modules/providers/acp/acp-permissions.js';
 import { AcpRuntime, clearAcpSessionCostUsd, getAcpSessionCostUsd } from '@/modules/providers/acp/acp-runtime.js';
 import { AcpTranscript } from '@/modules/providers/acp/acp-transcript.js';
 import { getAntigravityMcpFingerprint } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
+import { antigravityProvider } from '@/modules/providers/list/antigravity/antigravity.provider.js';
 import { bindAntigravityRozTurn } from '@/modules/providers/list/antigravity/antigravity-roz.provider.js';
 import {
   ANTIGRAVITY_DEFAULT_MODEL_ID,
@@ -45,6 +46,17 @@ import { createSubmissionResult } from '@/modules/session-control/index.js';
 import { dispatchIdentity } from '@/shared/index.js';
 import type { NormalizedMessage, SessionSubmission } from '@/shared/types.js';
 
+const script = fileURLToPath(new URL('./fixtures/acp-agent.ts', import.meta.url));
+const loader = import.meta.resolve('tsx/esm');
+const agentArgs = ['--import', loader, script];
+
+// The peer runs in a temporary cwd, not beside npm test's relative tsconfig.
+const tsconfig = process.env.TSX_TSCONFIG_PATH;
+if (tsconfig) {
+  process.env.TSX_TSCONFIG_PATH = path.resolve(tsconfig);
+  test.after(() => { process.env.TSX_TSCONFIG_PATH = tsconfig; });
+}
+
 function fixture(
   t: TestContext,
   mode = '',
@@ -52,8 +64,7 @@ function fixture(
   extraRuntimeOptions: Partial<ConstructorParameters<typeof AcpRuntime>[0]> = {},
 ) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'acp-fixture-'));
-  const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
-  const launch = (permissionMode?: string) => ({ executable: process.execPath, args: [script, mode, ...antigravityApprovalArgs(permissionMode)] });
+  const launch = (permissionMode?: string) => ({ executable: process.execPath, args: [...agentArgs, mode, ...antigravityApprovalArgs(permissionMode)] });
   const transcript = new Map<string, NormalizedMessage>();
   const frames: NormalizedMessage[] = [];
   const visibleHistory: Array<string | undefined> = [];
@@ -143,12 +154,107 @@ test('warm ACP routes only live prompts to fresh writers and rejects stray idle 
 
 const bypass = { permissionMode: 'bypassPermissions' };
 
+test('Antigravity never launches agy models during default-effort validation', { skip: process.platform === 'win32' }, async t => {
+  const f = fixture(t);
+  const calls = path.join(f.cwd, 'commands');
+  writeFileSync(path.join(f.cwd, 'agy'), `#!/bin/sh
+echo "$1" >> "${calls}"
+[ "$1" = acp ] || exit 1
+exec "${process.execPath}" --import "${loader}" "${script}" warm-empty
+`, { mode: 0o755 });
+  const previous = process.env.PATH;
+  const previousDb = process.env.DATABASE_PATH;
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  t.after(() => {
+    process.env.PATH = previous;
+    closeConnection();
+    if (previousDb === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDb;
+  });
+  await initializeDatabase();
+  process.env.PATH = f.cwd + path.delimiter + previous;
+  await assert.rejects(antigravityProvider.runtime.run('Test', {
+    ...bypass, sessionId: f.sessionId, projectPath: f.cwd, model: 'gemini-4-neon', effort: 'default',
+  }, f.writer, {
+    ...f.context,
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => assert.fail('unexpected catalog lookup'),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  }), /model catalog.*retry/i);
+  assert.equal(readFileSync(calls, 'utf8'), 'acp\n');
+  assert.deepEqual(f.requests(), ['initialize', 'session/new']);
+});
+
+test('an empty ACP catalog fails before dispatch, evicts the child and recovers only on manual retry', async t => {
+  const f = fixture(t, 'warm-empty', null, { bindTurn: () => pinnedTurn });
+  const options = { ...bypass, model: 'gemini-4-neon', effort: 'high' };
+  await assert.rejects(f.run(options), /model catalog.*retry/i);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new']);
+  assert.deepEqual(f.pids().map(exited), [true]);
+  assert.equal(f.transcript.size, 0);
+  assert.doesNotMatch(f.frames.find(row => row.kind === 'error')!.content!, /Unknown model ID/i);
+
+  await f.run(options);
+  assert.deepEqual(f.pids().map(exited), [true, false]);
+  assert.deepEqual(f.requests().slice(2), ['initialize', 'session/load', 'session/set_model', 'session/set_mode', 'session/prompt']);
+  assert.equal(readFileSync(path.join(f.cwd, 'model-updates'), 'utf8'), 'gemini-4-neon-high\n');
+});
+
+test('a missing model catalog on load never uses an old selection or parks a broken client', async t => {
+  const f = fixture(t, 'warm-missing', 'native-fixture-id');
+  await assert.rejects(f.run({ ...bypass, model: 'model-high' }), /model catalog.*retry/i);
+  assert.deepEqual(f.requests(), ['initialize', 'session/load']);
+  assert.deepEqual(f.pids().map(exited), [true]);
+});
+
+test('a catalog lost while applying effort cannot leave a configured client in the warm pool', async t => {
+  const f = fixture(t, 'warm-drop-catalog');
+  await assert.rejects(f.run({ ...bypass, model: 'model-high', effort: 'high' }), /model catalog.*retry/i);
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/set_model', 'session/set_config_option']);
+  assert.deepEqual(f.pids().map(exited), [true]);
+  assert.equal(f.transcript.size, 0);
+});
+
+test('side questions use the fork response without another open or model lookup', async t => {
+  const f = fixture(t);
+  const client = new AcpClient(process.execPath, [...agentArgs, 'fork'], f.cwd);
+  try {
+    const id = await client.fork('original');
+    assert.equal(await client.configure(id, { model: 'model-high' }), 'model-high');
+    assert.deepEqual(f.requests(), ['initialize', 'session/fork', 'session/set_model']);
+  } finally {
+    await client.close();
+  }
+});
+
+test('an ACP family selects only the requested grouped tier and preserves warm reuse', async t => {
+  const f = fixture(t, 'warm-tiers');
+  const options = { ...bypass, model: 'gemini-4-neon', effort: 'high' };
+  await f.run(options);
+  await f.run(options);
+  assert.equal(readFileSync(path.join(f.cwd, 'model-updates'), 'utf8'), 'gemini-4-neon-high\n');
+  assert.deepEqual(f.requests(), ['initialize', 'session/new', 'session/set_model', 'session/set_mode', 'session/prompt', 'session/prompt']);
+  assert.equal([...f.transcript.values()].find(row => row.role === 'assistant')?.model, 'gemini-4-neon-high');
+});
+
+test('ACP rejects unknown models and missing or unavailable tiers without guessing or prompting', async t => {
+  for (const [model, effort] of [
+    ['gemini-4-neon', 'medium'], ['gemini-4-neon', 'default'], ['gemini-4-neon', undefined], ['unknown', 'high'],
+  ]) {
+    const f = fixture(t, 'warm-tiers');
+    await assert.rejects(f.run({ ...bypass, model, effort }), /select.*model.*effort/i);
+    assert.deepEqual(f.requests(), ['initialize', 'session/new']);
+    assert.deepEqual(f.pids().map(exited), [true]);
+  }
+});
+
 test('ACP changes to native id, permission, cwd, launch or MCP discard the warm child; unattended never parks', async t => {
   let url = 'http://127.0.0.1';
   let extra = 'first';
-  const script = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
   const f = fixture(t, 'assistant-load', null, {
-    launch: () => ({ executable: process.execPath, args: [script, 'assistant-load', '--sandbox', '--dangerously-skip-permissions', extra] }),
+    launch: () => ({ executable: process.execPath, args: [...agentArgs, 'assistant-load', '--sandbox', '--dangerously-skip-permissions', extra] }),
     bindTurn: () => ({
       mcpServers: [{ type: 'http', name: 'cloudcli_roz', url, headers: [{ name: 'Authorization', value: 'Bearer fixture-turn' }] }],
       promptPrefix: [{ type: 'text', text: 'role instructions fresh context' }], request: 'test',
@@ -359,7 +465,11 @@ test('warm ACP skips configure and retains the model actually returned by the ag
 
 test('warm ACP reapplies a changed default effort once without restarting the child', async t => {
   let target = 'low';
-  const f = fixture(t, 'load-effort', 'native-fixture-id', { resolveDefaultEffort: () => target });
+  const f = fixture(t, 'load-effort', 'native-fixture-id', { resolveDefaultEffort: (model, label) => {
+    assert.equal(model, 'model-high');
+    assert.equal(label, 'Model (High)');
+    return target;
+  } });
   const options = { ...bypass, model: 'model-high', effort: 'default' };
   await f.run(options);
   await f.run(options);

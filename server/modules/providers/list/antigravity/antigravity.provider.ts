@@ -64,30 +64,38 @@ const defaultModel: ProviderModelOption = {
   isCliDefault: true,
 };
 
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// A suffix alone is not a preset: e.g. a model named "Low Latency" can end in -low.
+function presetLevel(model?: string, label?: string) {
+  if (!model || !label) return undefined;
+  const level = model.slice(model.lastIndexOf('-') + 1);
+  return EFFORT_LEVELS.includes(level) && label.toLowerCase().endsWith(` (${level})`) ? level : undefined;
+}
+
 /** Builds the model picker from agy's installed catalog while keeping concrete IDs valid for saved selections. */
 export function parseAntigravityModels(stdout: string): ProviderModelOption[] {
   const options: ProviderModelOption[] = [defaultModel];
   const families = new Map<string, ProviderModelOption>();
-  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
   for (const line of stdout.split(/\r?\n/)) {
     const [value, label] = line.trim().split('\t');
     if (!value || !label) continue;
-    const level = value.slice(value.lastIndexOf('-') + 1);
-    const suffix = ` (${level})`;
-    if (!levels.includes(level) || !label.toLowerCase().endsWith(suffix)) {
+    const level = presetLevel(value, label);
+    if (!level) {
       options.push({ value, label });
       continue;
     }
     const familyId = value.slice(0, -(level.length + 1));
     let family = families.get(familyId);
     if (!family) {
+      const suffix = ` (${level})`;
       family = { value: familyId, label: label.slice(0, -suffix.length), effort: { values: [] } };
       families.set(familyId, family);
       options.push(family);
     }
     const values = family.effort!.values;
     values.push({ value: level });
-    values.sort((a, b) => levels.indexOf(a.value) - levels.indexOf(b.value));
+    values.sort((a, b) => EFFORT_LEVELS.indexOf(a.value) - EFFORT_LEVELS.indexOf(b.value));
     options.push({ value, label, presetFor: familyId, effort: { default: level, values } });
   }
   return options;
@@ -268,11 +276,8 @@ const runtime = new AcpRuntime({
   beforeNativeAccess: finishAntigravityTerminalHistory,
   defaultModelId: ANTIGRAVITY_DEFAULT_MODEL_ID,
   effortConfigId: ANTIGRAVITY_EFFORT_CONFIG_ID,
-  resolveDefaultEffort: async (model) => {
-    if (!model || model === ANTIGRAVITY_DEFAULT_MODEL_ID) return undefined;
-    const catalog = await getSupportedModels();
-    return catalog.OPTIONS.find((option) => option.value === model)?.effort?.default;
-  },
+  // Determine a saved preset's default from the open response, never a second agy models process.
+  resolveDefaultEffort: presetLevel,
   mapPermissionMode: mapAntigravityPermissionMode,
 });
 
