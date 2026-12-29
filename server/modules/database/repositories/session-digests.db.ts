@@ -182,6 +182,9 @@ function taskBranch(searching: boolean, onlyOpenItems?: boolean) {
         AND trim(q.prompt,char(9,10,13,32))<>''
       ORDER BY q.rowid DESC LIMIT 1)
     ${taskWhere} ${onlyOpenItems ? 'AND i.id IS NOT NULL' : ''}
+    AND NOT EXISTS (SELECT 1 FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
+      ${digestRuleJoins('b.owner')}
+      WHERE b.owner=t.owner AND b.task_id=t.id AND ${digestReason} IS NOT NULL)
     AND (t.status NOT IN ('stopped','canceled','cancelled') OR trim(t.summary||t.digest,char(9,10,13,32))<>''
       OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
       OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;

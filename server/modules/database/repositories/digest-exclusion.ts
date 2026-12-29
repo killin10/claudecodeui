@@ -1,5 +1,5 @@
 /** Queue, activity search and session discovery use these joins with the canonical session alias s. */
-export function digestRuleJoins(owner: '@owner' | 'd.owner') {
+export function digestRuleJoins(owner: '@owner' | 'd.owner' | 'b.owner' | '?') {
   return `LEFT JOIN session_extensions e ON e.session_id=s.session_id
     LEFT JOIN roz_profiles cfg ON cfg.owner=${owner}`;
 }

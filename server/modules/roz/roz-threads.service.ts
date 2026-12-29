@@ -133,7 +133,7 @@ function create(owner: number, input: Input) {
 
 function detail(owner: number, id: string): RozThreadDetail {
   const row = rozDb.thread(owner, id);
-  const digest = row.archivedAt ? (JSON.parse(rozDb.threadDigestRows(owner, id)[0].digest) as RozThreadDigest) : null;
+  const digest = row.archivedAt ? (JSON.parse(rozDb.threadDigestRows(owner, id, 'detail')[0].digest) as RozThreadDigest) : null;
   return { ...row, material: selected(owner, row.source) ?? null, digest };
 }
 

@@ -335,12 +335,20 @@ export const rozThreadsDb = {
     `).all(owner,since,afterId) as { id:string; archivedAt:number; title:string; summary:string }[];
   },
 
-  threadDigestRows(owner: number, id?: string) {
+  threadDigestRows(owner: number, id?: string, view: 'history' | 'detail' = 'history') {
+    // A frozen summary has no per-source attribution. Hide it from history if an input was excluded later.
+    const visible = view === 'detail' ? '' : `AND id NOT IN (
+      SELECT COALESCE(b.thread_id,t.origin_thread_id) FROM roz_sessions b
+      JOIN sessions s ON s.session_id=b.session_id
+      LEFT JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner
+      ${digestRuleJoins('@owner')}
+      WHERE b.owner=@owner AND COALESCE(b.thread_id,t.origin_thread_id) IS NOT NULL
+        AND ${digestReason} IS NOT NULL)`;
     return getConnection()
       .prepare(
         `SELECT id,digest_json AS digest FROM roz_threads
-      WHERE owner=? AND archived_at IS NOT NULL AND (? IS NULL OR id=?)`,
+      WHERE owner=@owner AND archived_at IS NOT NULL AND (@id IS NULL OR id=@id) ${visible}`,
       )
-      .all(owner, id ?? null, id ?? null) as { id: string; digest: string }[];
+      .all({ owner, id: id ?? null }) as { id: string; digest: string }[];
   },
 };

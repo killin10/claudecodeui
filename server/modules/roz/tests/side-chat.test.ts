@@ -16,6 +16,7 @@ import {
   rozDb,
   sessionsDb,
   sessionDigestsDb,
+  sessionMessagesDb,
 } from '@/modules/database/index.js';
 import { createCompleteMessage } from '@/shared/index.js';
 
@@ -68,7 +69,7 @@ test('upgrade a populated pre-thread database twice, without losing the Main gen
 });
 
 const create = (extra = {}) => rozThreads.create(owner, { clientToken: randomUUID(), ...extra });
-const binding = (thread: string, rotate = false) =>
+const binding = (thread: string | null, rotate = false) =>
   rozService.ensureRozSession(owner, '', execution, rotate, undefined, 'executor', thread);
 const conflict = { statusCode: 409 };
 const archive = (id: string, extra = {}) =>
@@ -79,7 +80,7 @@ const archive = (id: string, extra = {}) =>
   });
 const args = { title: 'isolated', requirement: 'analyze', criteria: 'answer', requiresApproval: false };
 
-function attach(thread: string) {
+function attach(thread: string | null) {
   const id = binding(thread);
   const { directory } = rozDb.getRozSessionForEnsure(owner, id)!;
   const session = randomUUID();
@@ -96,13 +97,13 @@ async function callTool(token: string, name: string, input: unknown) {
   return response.payload!.result!;
 }
 
-async function turn(thread: string, message = 'user turn', inspect?: (token: string) => Promise<void>) {
+async function turn(thread: string | null, message = 'user turn', inspect?: (token: string) => Promise<void>) {
   const { session, id, directory } = attach(thread);
   let token = '';
   let context = '';
   await runRozChat(session, owner, message, { userId: owner, send() {} }, async (writer) => {
     const active = resolveActiveRozContext(directory, session)!;
-    assert.ok(active.sideChat);
+    assert.equal(Boolean(active.sideChat), !!thread);
     assert.equal(active.reportToken, '');
     token = active.capability;
     context = active.context!;
@@ -111,6 +112,12 @@ async function turn(thread: string, message = 'user turn', inspect?: (token: str
   });
   const run = rozDb.listEligibleRuns().find((r) => r.session === session)!;
   return { run, id, session, token, context };
+}
+
+async function readTool(token: string, name: string, input: object = {}) {
+  const result = await callTool(token, name, input);
+  assert.ok(!result.isError, JSON.stringify(result));
+  return JSON.parse((result.content as { text: string }[])[0].text);
 }
 
 test('native tail follows actual acceptance and settlement, not task activity or older pages', async () => {
@@ -313,19 +320,23 @@ test('real interactive credential scopes tools, writes and reads, with a single 
       requiredRozTools('', false, false, true),
     );
     const call = (name: string, input: unknown) => callTool(token, name, input);
-    assert.ok(tools.some((t) => t.name === 'get_task'));
-    for (const name of ['list_tasks', 'delete_task', 'update_profile', 'update_memory', 'create_followup', 'create_session']) {
+    for (const name of ['list_tasks', 'get_task', 'read_artifact', 'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session'])
+      assert.ok(tools.some((t) => t.name === name), name);
+    for (const name of ['delete_task', 'update_profile', 'update_memory', 'create_followup', 'create_session']) {
       assert.ok(!tools.some((t) => t.name === name));
       assert.ok((await call(name, {})).isError);
     }
-    for (const field of ['cron', 'runAt', 'deadline', 'originThreadId', 'threadId'])
+    for (const field of ['cron', 'runAt', 'timezone', 'deadline', 'reminderOnly', 'originThreadId', 'threadId'])
       assert.ok((await call('create_task', { ...args, [field]: 'no' })).isError);
-    assert.ok((await call('get_task', { taskId: main.id })).isError);
+    assert.equal((await readTool(token, 'get_task', { taskId: main.id })).id, main.id);
     assert.ok((await call('manage_task', { taskId: main.id, revision: 1, action: 'stop' })).isError);
     assert.ok((await call('reply_to_task', { taskId: main.id, revision: 1, body: 'continue' })).isError);
     const result = await call('create_task', args);
     assert.ok(!result.isError, JSON.stringify(result));
-    assert.equal(rozService.list(owner, {}, 0, 10, a.id).length, 1);
+    const [local] = rozService.list(owner, {}, 0, 10, a.id);
+    assert.ok(local);
+    for (const action of ['reschedule', 'run_now', 'update_requirement'])
+      assert.ok((await call('manage_task', { taskId: local.id, revision: local.revision, action })).isError);
     writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
   });
   await assert.rejects(
@@ -355,7 +366,7 @@ async function createSideTask(requiresApproval = false) {
   return { thread, first, task, run };
 }
 
-test('get_task rejects Main and other Side Chats even with explicit task links', async () => {
+test('Side Chat reads unquoted Main and sibling deliveries without acquiring write access', async () => {
   const main = rozService.create(owner, execution, args);
   const ids = [main.id];
   for (const archived of [false, true]) {
@@ -364,13 +375,37 @@ test('get_task rejects Main and other Side Chats even with explicit task links',
     if (archived) await archive(thread);
     ids.push(task.id);
   }
-  const request = ids.map(id => `[selected](/roz/tasks/${id})`).join(' ');
-  const chat = await turn(create().id, request, async token => {
-    for (const taskId of [...ids, randomUUID()]) {
-      assert.ok((await callTool(token, 'get_task', { taskId })).isError, taskId);
+  const deleting = rozService.create(owner, execution, args);
+  rozDb.markTaskDeleting(deleting.id, Date.now());
+  db.exec(`INSERT INTO users(id,username,password_hash) VALUES (99,'foreign','unused');
+    INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated)
+    VALUES ('foreign',99,'isolated','r','c',0,'m',1)`);
+  for (const id of [...ids, deleting.id, 'foreign'])
+    db.prepare('INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES(?,?,1,?,?)')
+      .run('file-' + id, id, 'report', 'body-' + id);
+
+  const chat = await turn(create().id, 'check earlier reports', async token => {
+    const page = await readTool(token, 'list_tasks', { query: 'isolated', limit: 100 });
+    const listed = page.items.map((row: { id: string }) => row.id);
+    for (const taskId of ids) {
+      assert.ok(listed.includes(taskId));
+      const { id, revision, artifacts } = await readTool(token, 'get_task', { taskId });
+      assert.equal(id, taskId);
+      const result = await readTool(token, 'read_artifact', { taskId, artifactId: artifacts[0].id });
+      assert.equal(result.body, 'body-' + taskId);
+      for (const [name, fields] of [['manage_task', { action: 'stop' }], ['reply_to_task', { body: 'resume' }]] as const) {
+        const denied = await callTool(token, name, { taskId, revision, ...fields });
+        assert.ok(denied.isError);
+        assert.equal(rozService.task(owner, taskId).revision, revision);
+      }
+    }
+    for (const taskId of [deleting.id, 'foreign', randomUUID()]) {
+      assert.ok(!listed.includes(taskId));
+      assert.ok((await callTool(token, 'get_task', { taskId })).isError);
+      assert.ok((await callTool(token, 'read_artifact', { taskId, artifactId: 'file-' + taskId })).isError);
     }
   });
-  settle(chat.run, 'succeeded', 'not available');
+  settle(chat.run, 'succeeded', 'checked');
 });
 
 test('Side Chat can resume a completed task from the delivered revision without a pending question', async () => {
@@ -633,6 +668,62 @@ test('excess task restart releases its slot and reports interruption to the orig
   assert.equal(taskEvents(owner, 0, a.id).at(-1)?.task, excess.task);
   assert.equal(taskEvents(owner, 0).length, 0);
   for (const run of runs.slice(0, 2)) settle(run, 'interrupted', 'restart');
+});
+
+test('Main and Side Chat discover other live and archived threads only on demand', async () => {
+  const live = create({ title: 'Lookup live' });
+  const closed = create({ title: 'Lookup closed' });
+  const targets = [live, closed].map(thread => {
+    const id = binding(thread.id);
+    const sessionId = randomUUID();
+    db.prepare("INSERT INTO sessions(session_id,provider,user_id,custom_name) VALUES(?,'antigravity',?,'stale')")
+      .run(sessionId, owner);
+    rozDb.attachRuntimeSession(id, sessionId);
+    sessionMessagesDb.save({ sessionId, provider: 'antigravity', id: 'first', kind: 'text', role: 'user',
+      content: 'transcript sk-private', timestamp: new Date().toISOString() });
+    return { sessionId, title: thread.title, link: '/roz?thread=' + thread.id };
+  });
+  await archive(closed.id);
+  for (const thread of [null, create().id]) {
+    const chat = await turn(thread, 'look up earlier chats', async token => {
+      const result = await handleRozMcpJsonRpc(token, { id: 1, method: 'tools/list' });
+      const tools = result.payload!.result!.tools as { name: string; inputSchema: { properties: { kind: { enum: string[] } } } }[];
+      for (const name of ['list_sessions', 'search_sessions'])
+        assert.ok(tools.find(t => t.name === name)!.inputSchema.properties.kind.enum.includes('roz_side'));
+      const listed = await readTool(token, 'list_sessions', { kind: 'roz_side', limit: 100 });
+      const found = await readTool(token, 'search_sessions', { query: 'Lookup' });
+      for (const target of targets) {
+        for (const page of [listed, found]) {
+          const row = page.sessions.find((s: { sessionId: string }) => s.sessionId === target.sessionId);
+          assert.equal(row.kind, 'roz_side');
+          assert.equal(row.title, target.title);
+          assert.equal(row.link, target.link);
+        }
+        const page = await readTool(token, 'read_session', { sessionId: target.sessionId });
+        assert.equal(page.link, target.link);
+        assert.equal(page.title, target.title);
+        assert.equal(page.messages[0].content, 'transcript [REDACTED]');
+      }
+      const digests = await readTool(token, 'list_activity_digests', { query: 'Lookup closed' });
+      assert.deepEqual(digests.items.map((d: { link: string }) => d.link), [targets[1].link]);
+    });
+    assert.doesNotMatch(chat.context, /Lookup live|Lookup closed|transcript sk-private/);
+    settle(chat.run, 'succeeded', 'checked');
+  }
+  db.prepare('INSERT INTO session_extensions(session_id,digest_excluded) VALUES (?,1)').run(targets[1].sessionId);
+  assert.deepEqual(rozDigestService.list(owner, { query: 'Lookup closed' }).items, []);
+});
+
+test('activity search does not expose excluded task sessions through delivery summaries', () => {
+  db.exec(`INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary)
+      VALUES ('hidden-task',1,'Hidden task','r','c',0,'m',1,'private delivery');
+    INSERT INTO sessions(session_id,user_id,provider) VALUES ('hidden-session',1,'pi');
+    INSERT INTO roz_sessions(id,owner,task_id,generation,is_current,directory,model,session_id)
+      VALUES ('hidden-binding',1,'hidden-task',1,1,'/hidden','m','hidden-session')`);
+  const hits = () => rozDigestService.list(owner, { query: 'private delivery' }).items;
+  assert.equal(hits().length, 1);
+  db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES ('hidden-session',1)");
+  assert.deepEqual(hits(), []);
 });
 
 test('archive is atomic on digest failure, and suppresses excluded conclusions on retry', async (t) => {

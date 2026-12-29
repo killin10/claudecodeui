@@ -1154,6 +1154,7 @@ async function parseProviderSearchMessages(
   try {
     const messages = await providerSessions.searchMessages(session, {
       userId: runtime.userId,
+      includeArchived: session.isArchived === 1,
       isAborted: runtime.isAborted,
     });
     for await (const message of messages) {
@@ -1215,7 +1216,7 @@ export async function searchConversations(
   signal: AbortSignal | null = null,
   onTitleResults: ((results: SessionTitleSearchResult[]) => void) | null = null,
   userId?: number,
-  inspection?: { ids: ReadonlySet<string>; redact: (source: string) => string },
+  inspection?: { titles: ReadonlyMap<string, string>; redact: (source: string) => string },
 ): Promise<{
   results: ProjectConversationResult[];
   titleResults: SessionTitleSearchResult[];
@@ -1235,11 +1236,15 @@ export async function searchConversations(
     return { results: [], titleResults: [], totalMatches: 0, query: safeQuery };
   }
 
-  const activeSessions = sessionsDb.getAllSessions(userId ?? null).filter(row => !inspection || inspection.ids.has(row.session_id));
-  const titleResults = findSessionTitleResults(activeSessions, safeQuery, safeLimit);
+  const candidates = sessionsDb.getAllSessions(userId ?? null, inspection ? [...inspection.titles.keys()] : undefined);
+  // Inspection titles are redacted and may be the thread title rather than the provider's label.
+  if (inspection) {
+    for (const row of candidates) row.custom_name = inspection.titles.get(row.session_id) ?? null;
+  }
+  const titleResults = findSessionTitleResults(candidates, safeQuery, safeLimit);
   onTitleResults?.(titleResults);
 
-  const searchableSessions = normalizeSearchableSessions(activeSessions);
+  const searchableSessions = normalizeSearchableSessions(candidates);
   if (searchableSessions.length === 0) {
     return { results: [], titleResults, totalMatches: 0, query: safeQuery };
   }

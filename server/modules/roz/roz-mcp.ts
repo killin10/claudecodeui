@@ -65,7 +65,7 @@ function tool(
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   };
 }
-const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_task']}, limit: {type:'integer'} };
+const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_task','roz_side']}, limit: {type:'integer'} };
 const topic = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' };
 const editFields = { mode: { enum: ['replace', 'patch'] }, content: text, oldText: text, newText: text, summary: text };
 const readMemoryTool = tool('read_memory',
@@ -76,8 +76,8 @@ const historyTools = [
   tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
     since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
   }, []),
-  tool('list_sessions', 'List visible sessions and source links.', {...sessionFilters, offset:{type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'}}, []),
-  tool('search_sessions', 'Find matching titles and redacted transcript snippets.', {...sessionFilters, query:text}, ['query']),
+  tool('list_sessions', 'List visible sessions and source links. Archived Side Chats are included by default.', {...sessionFilters, offset:{type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'}}, []),
+  tool('search_sessions', 'Find matching titles and redacted transcript snippets, including archived Side Chats.', {...sessionFilters, query:text}, ['query']),
   tool('read_session', 'Read a bounded page of redacted history. Pass nextCursor with the same direction.', {
     sessionId:text, cursor:{type:'integer'}, direction:{enum:['latest','forward']}, limit:{type:'integer'},
     includeTools:{type:'boolean'}, maxCharsPerMessage:{type:'integer'},
@@ -237,7 +237,7 @@ const reviewerTools = [
 // Keep a separate schema fingerprint. Never mutate Main's shared property objects.
 const sideActions = ['dependencies','pause','resume','stop','execution'];
 const sideHistoryTools = historyTools.filter(t =>
-  ['list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'get_task', 'read_artifact'].includes(t.name));
+  ['list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'list_tasks', 'get_task', 'read_artifact'].includes(t.name));
 const sideTools = [readMemoryTool,...sideHistoryTools,...mainTools.filter(t =>
   ['create_task','reply_to_task','manage_task'].includes(t.name)).map(entry=>{
     const properties = {...entry.inputSchema.properties};
@@ -354,7 +354,7 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
       throw new Error(`limit must be an integer from 1 to ${maxTaskPageSize}.`);
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
       throw new Error('offset must be a non-negative safe integer.');
-    const rows = rozService.list(owner, args, offset, paged ? limit + 1 : limit,threadId);
+    const rows = rozService.list(owner, args, offset, paged ? limit + 1 : limit, threadId, 'history');
     const items = rows.slice(0, limit)
       .map(({ id, title, revision, status, summary, question, questionId, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole }) => ({
         id, dependsOn, approval, reviewPolicy, latestReviewSessionId, activeSessionRole,
@@ -368,6 +368,8 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
   }
   const id = bounded(args.taskId, 'taskId', 80);
   const detail = rozService.detail(owner, id);
+  if (detail.task.deletion || (threadId && detail.task.originThreadId !== threadId))
+    throw new Error('Task not found.');
   if (name === 'get_task')
     return {
       ...detail.task,
@@ -441,25 +443,9 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
   }
   if (historyTools.some(entry => entry.name === name)) {
     if (run.task) requireTaskRead(run, 'history');
-    if (threadId && (name==='get_task' || name==='read_artifact')) {
-      const taskId = bounded(args.taskId,'taskId',80);
-      const task = rozDb.getTask(owner,taskId);
-      if (!task || task.deletion) throw new Error('Task not found.');
-      if (task.originThreadId!==threadId) {
-        // Explicit references can authorize immutable artifacts, never another chat's task details.
-        if (name === 'get_task') throw new Error('Task not found.');
-        const ids = new Set<string>();
-        const quotes = run.task ? [] : referencedEvents(owner,input.request,ids);
-        const source = rozDb.thread(owner,threadId).source;
-        if (!run.task && source?.kind==='task_delivery' && rozDb.followupSource(owner,{kind:source.kind,ref:source.ref})?.taskId===taskId)
-          ids.add(source.ref);
-        const explicitTask = quotes.some(q=>q.kind==='task' && q.taskId===taskId);
-        const attachment = rozDb.listEventArtifactsForEntries([...ids].map(Number))
-          .some(a=>a.id===args.artifactId && a.task===taskId);
-        if (!explicitTask && !attachment) throw new Error('Select a specific task or delivery first.');
-      }
-    }
-    const result = await readHistory(owner, name, args, !!run.task,threadId ?? undefined);
+    // Interactive history is owner-wide. A Side Chat executor still reads only its originating thread.
+    const executorThread = run.task && threadId ? threadId : undefined;
+    const result = await readHistory(owner, name, args, !!run.task, executorThread);
     // I/O can outlive the original capability. Never return stale history.
     const current = refresh(run);
     if (current?.id !== run.id || current.submission !== run.submission) throw new Error('Roz turn has ended.');

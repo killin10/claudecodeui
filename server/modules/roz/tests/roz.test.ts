@@ -114,6 +114,8 @@ test('reviewers must request a specific rewrite when readability impairs underst
 test('Side Chat links task receipts without granting Main-only operations', () => {
   const prompt = rozInstructions('', false, true);
   assert.ok(prompt.includes('Tell the user what was accepted and when it takes effect. Link tasks using [title](/roz/tasks/id) with the receipt ID.'));
+  assert.match(prompt, /list_tasks.*get_task.*read_artifact/);
+  assert.doesNotMatch(prompt, /select a specific source for any cross-chat lookup/);
   assert.match(prompt, /Only manage tasks from this Side Chat/);
   assert.match(prompt, /Scheduling, deletion, Follow-up creation and writing shared instructions, profile or memory are unavailable/);
   assert.doesNotMatch(prompt, /cron|runAt|delete_task|create_followup|update_profile|update_memory/);

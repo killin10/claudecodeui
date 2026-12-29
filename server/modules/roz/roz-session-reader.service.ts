@@ -19,17 +19,17 @@ function inspect(owner: number, input: Input, ownedOnly: boolean, threadId?: str
     throw new Error(`Invalid ${name}.`);
   };
   const kind = field('kind');
-  if (kind && !['chat', 'roz_task', 'all'].includes(kind)) throw new Error('Invalid kind.');
+  if (kind && !['chat', 'roz_task', 'roz_side', 'all'].includes(kind)) throw new Error('Invalid kind.');
   const { total, sessions } = sessionsDb.inspectionRows(owner, {
     ...page,
-    ownedOnly,threadId,
+    ownedOnly, threadId,
     id: field('sessionId'),
     since: field('since'),
     until: field('until'),
     projectPath: field('projectPath'),
     provider: field('provider'),
     kind,
-    includeArchived: input.includeArchived === true,
+    includeArchived: input.includeArchived === undefined ? undefined : input.includeArchived === true,
     includeMainHistory: input.includeMainHistory === true,
   });
   return {
@@ -38,9 +38,10 @@ function inspect(owner: number, input: Input, ownedOnly: boolean, threadId?: str
       ...row,
       title: redactSessionText(row.title),
       taskId: row.taskId ?? undefined,
+      threadId: row.threadId ?? undefined,
       hasDigest: Boolean(row.hasDigest),
       isArchived: Boolean(row.isArchived),
-      link: row.kind==='roz_side' ? '/roz?thread='+threadId : row.taskId
+      link: row.threadId ? `/roz?thread=${encodeURIComponent(row.threadId)}` : row.taskId
         ? `/roz/tasks/${encodeURIComponent(row.taskId)}`
         : `/session/${encodeURIComponent(row.sessionId)}`,
     })),
@@ -72,11 +73,11 @@ export const rozSessionReader = {
   async search(owner: number, input: Input, ownedOnly = false, threadId?: string) {
     if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 500)
       throw new Error('Invalid query.');
-    const filters = { ...input, includeArchived: false, includeMainHistory: false };
+    const filters = { ...input, includeArchived: undefined, includeMainHistory: false };
     const candidates = inspect(owner, filters, ownedOnly, threadId).sessions;
     const limit = number(input.limit, 20, 1, 100);
     const result = await searchConversations(input.query, limit, null, null, null, owner, {
-      ids: new Set(candidates.map((row) => row.sessionId)),
+      titles: new Map(candidates.map((row) => [row.sessionId, row.title])),
       redact: redactSessionText,
     });
     const matches = new Map(result.titleResults.map((row) => [row.sessionId, [] as string[]]));
@@ -103,6 +104,7 @@ export const rozSessionReader = {
       inspect(owner, { sessionId: id, includeMainHistory: true, includeArchived: true }, ownedOnly, threadId).sessions[0];
     const meta = visible();
     if (!meta) throw new Error('Session not found.');
+    const source = { link: meta.link, ...(meta.kind === 'roz_side' && { title: meta.title }) };
     const size = number(input.limit, 25, 1, 100);
     const cap = number(input.maxCharsPerMessage, 1500, 1, 4000);
     const cursor = number(input.cursor, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -114,14 +116,14 @@ export const rozSessionReader = {
     let offset = cursor;
     let snapshot: number | undefined;
     if (forward) {
-      const { total } = await sessionsService.fetchHistory(meta.sessionId, { limit: 1, readOnly: ownedOnly });
+      const { total } = await sessionsService.fetchHistory(meta.sessionId, { limit: 1, readOnly: true });
       if (!visible()) throw new Error('Session not found.');
       snapshot = total;
       limit = Math.min(size, Math.max(0, total - cursor));
       offset = Math.max(0, total - cursor - limit);
-      if (!limit) return { link: meta.link, messages: [], total, nextCursor: null };
+      if (!limit) return { ...source, messages: [], total, nextCursor: null };
     }
-    const page = await sessionsService.fetchHistory(meta.sessionId, { offset, limit, readOnly: ownedOnly });
+    const page = await sessionsService.fetchHistory(meta.sessionId, { offset, limit, readOnly: true });
     if (!visible()) throw new Error('Session not found.');
     if (snapshot !== undefined && page.total !== snapshot)
       throw new Error('History changed during read. Retry this cursor.');
@@ -133,7 +135,7 @@ export const rozSessionReader = {
     }));
     const next = cursor + messages.length;
     return {
-      link: meta.link,
+      ...source,
       messages,
       total: page.total,
       nextCursor: messages.length && next < page.total ? next : null,

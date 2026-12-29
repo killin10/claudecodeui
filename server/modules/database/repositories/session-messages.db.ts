@@ -67,7 +67,7 @@ export function initializeSessionMessagesSchema(db: Database): void {
  */
 export const sessionMessagesDb = {
   /** Stream visible conversation text in bounded pages, skipping non-text payloads via partial index. */
-  async *searchMessages(sessionId: string, userId: number, isAborted: () => boolean) {
+  async *searchMessages(sessionId: string, userId: number, isAborted: () => boolean, includeArchived = false) {
     const page = getConnection().prepare(`
       SELECT m.id AS cursor, m.message_id AS id,
         json_extract(m.payload, '$.content') AS text,
@@ -77,7 +77,7 @@ export const sessionMessagesDb = {
       JOIN sessions s ON s.session_id = m.session_id
       WHERE m.session_id = ?
         AND s.user_id = ?
-        AND s.isArchived = 0
+        ${includeArchived ? '' : 'AND s.isArchived = 0'}
         AND m.id > ?
         AND m.kind = 'text'
         AND m.role IN ('user', 'assistant')

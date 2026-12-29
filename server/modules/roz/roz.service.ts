@@ -821,8 +821,9 @@ function taskFilters(filters: Record<string, unknown>) {
   return [query, status, timestamp('since', 0), timestamp('until', Number.MAX_SAFE_INTEGER)] as const;
 }
 
-function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200, threadId?: string) {
-  return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset, threadId);
+function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, limit = 200, threadId?: string,
+  view: 'display' | 'history' = 'display') {
+  return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset, threadId, view);
 }
 
 // The API key surface projects only public metadata, never detail(), task DTOs or raw reports.

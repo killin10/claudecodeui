@@ -353,9 +353,9 @@ export const antigravityProvider: IProvider = {
       clearAcpSessionCostUsd(sessionId);
     },
     onSessionDeleted: clearAcpSessionCostUsd,
-    searchMessages(session, { userId, isAborted }) {
+    searchMessages(session, { userId, isAborted, includeArchived }) {
       if (userId == null) return Promise.resolve([]);
-      return sessionMessagesDb.searchMessages(session.session_id, userId, isAborted);
+      return sessionMessagesDb.searchMessages(session.session_id, userId, isAborted, includeArchived);
     },
     async fetchHistory(id, options) {
       if (!options?.readOnly && !antigravityTerminalOpen(id)) {

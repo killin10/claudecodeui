@@ -437,10 +437,11 @@ export interface IProviderSessions {
   /**
    * Optional provider-owned conversation search iterator returning user-visible
    * messages for `session`. Consumed by `session-conversations-search.service.ts`.
+   * Only a pre-authorized archived inspection row sets `includeArchived` to true.
    */
   searchMessages?(
     session: ProviderSessionRecord,
-    context: { userId?: number; isAborted: () => boolean },
+    context: { userId?: number; isAborted: () => boolean; includeArchived?: boolean },
   ): AsyncIterable<ProviderSearchableMessage> | Promise<ProviderSearchableMessage[]>;
 
   /** Optional cleanup hook invoked after a session's context is cleared. */

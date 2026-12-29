@@ -907,8 +907,8 @@ export const sessionsDb = {
     kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number; ownedOnly?: boolean; threadId?: string;
   }) {
     const visibility = ownerVisibilityFilter(owner, { alias: 's' });
-    const clauses = ['1=1' + visibility.clause];
-    const params: Array<string | number> = [...visibility.params];
+    const clauses = ['(s.user_id IS NULL OR s.user_id=?)' + visibility.clause, `${digestReason} IS NULL`];
+    const params: Array<string | number> = [owner, owner, ...visibility.params];
     if (filter.ownedOnly) {
       // Interactive workspaces can be shared. Executors need an explicit owner,
       // a Roz binding, or the same single-user fallback as the digest queue.
@@ -916,17 +916,23 @@ export const sessionsDb = {
         ?=(SELECT min(id) FROM users WHERE is_active=1 HAVING count(*)=1))))`);
       params.push(owner, owner, owner);
     }
-    clauses.push('(a.task_id IS NULL OR t.owner = ?)');
+    clauses.push('(a.task_id IS NULL OR (t.owner=? AND t.deletion=0))', '(a.thread_id IS NULL OR h.id IS NOT NULL)');
     params.push(owner);
-    if (!filter.includeArchived) clauses.push('s.isArchived = 0');
+    if (!filter.includeArchived) {
+      // Thread archives are part of interactive history, not the ordinary archived-session feed.
+      clauses.push(filter.includeArchived === false || filter.ownedOnly
+        ? 's.isArchived=0' : '(s.isArchived=0 OR a.thread_id IS NOT NULL)');
+    }
     if (filter.threadId) {
-      clauses.push('a.owner=? AND COALESCE(a.thread_id,t.origin_thread_id)=? AND (a.task_id IS NULL OR t.deletion=0)');
+      clauses.push('a.owner=? AND COALESCE(a.thread_id,t.origin_thread_id)=?');
       params.push(owner,filter.threadId);
     } else {
-      clauses.push('a.thread_id IS NULL AND t.origin_thread_id IS NULL');
-      clauses.push(filter.includeMainHistory ? '(a.id IS NULL OR a.task_id IS NOT NULL OR a.is_current=0)' : '(a.id IS NULL OR a.task_id IS NOT NULL)');
+      if (filter.ownedOnly) clauses.push('a.thread_id IS NULL AND t.origin_thread_id IS NULL');
+      const nonMain = 'a.id IS NULL OR a.task_id IS NOT NULL OR a.thread_id IS NOT NULL';
+      clauses.push(filter.includeMainHistory ? `(${nonMain} OR a.is_current=0)` : `(${nonMain})`);
     }
-    if (filter.kind === 'chat') clauses.push('(a.id IS NULL OR a.thread_id IS NOT NULL)');
+    if (filter.kind === 'chat') clauses.push('a.id IS NULL');
+    if (filter.kind === 'roz_side') clauses.push('a.thread_id IS NOT NULL');
     if (filter.kind === 'roz_task') clauses.push('a.task_id IS NOT NULL');
     for (const [value, clause] of [
       [filter.id, 's.session_id=?'], [filter.projectPath, 's.project_path=?'], [filter.provider, 's.provider=?'],
@@ -941,31 +947,34 @@ export const sessionsDb = {
     const from = `FROM sessions s LEFT JOIN roz_sessions a ON a.rowid=(
       SELECT b.rowid FROM roz_sessions b WHERE b.session_id=s.session_id
       ORDER BY (b.task_id IS NULL AND b.is_current=1) DESC,b.is_current DESC,b.generation DESC LIMIT 1)
-      LEFT JOIN roz_tasks t ON t.id=a.task_id WHERE ${clauses.join(' AND ')}`;
+      LEFT JOIN roz_tasks t ON t.id=a.task_id
+      LEFT JOIN roz_threads h ON h.id=a.thread_id AND h.owner=a.owner
+      ${digestRuleJoins('?')} WHERE ${clauses.join(' AND ')}`;
     const db = getConnection();
-    const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId,
+    const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId, a.thread_id AS threadId,
       CASE WHEN a.id IS NULL THEN 'chat' WHEN a.thread_id IS NOT NULL THEN 'roz_side' WHEN a.task_id IS NULL THEN 'roz_main' ELSE 'roz_task' END AS kind,
-      s.provider, COALESCE(s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
+      s.provider, COALESCE(h.title, s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
       strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at) AS createdAt, strftime('%Y-%m-%dT%H:%M:%fZ',s.updated_at) AS updatedAt,
-      s.isArchived, EXISTS(SELECT 1 FROM session_digests d ${digestRuleJoins('d.owner')} WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0 AND ${digestReason} IS NULL) AS hasDigest ${from}
+      s.isArchived, EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0) AS hasDigest ${from}
       ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT ? OFFSET ?`).all(owner,...params, filter.limit ?? -1, filter.offset ?? 0) as Array<{
-        sessionId: string; taskId: string | null; kind: 'chat'|'roz_main'|'roz_task'|'roz_side'; provider: string;
+        sessionId: string; taskId: string | null; threadId: string | null; kind: 'chat'|'roz_main'|'roz_task'|'roz_side'; provider: string;
         title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number;
       }>;
     const total = filter.limit === undefined ? sessions.length : (db.prepare(`SELECT count(*) AS total ${from}`).get(...params) as {total:number}).total;
     return {sessions,total};
   },
 
-  getAllSessions(userId?: number | null): SessionRow[] {
+  /** Provider search normally sees active rows only. Roz supplies its pre-authorized IDs, including archives. */
+  getAllSessions(userId?: number | null, inspectionIds?: string[]): SessionRow[] {
     const db = getConnection();
     const ownerFilter = ownerVisibilityFilter(userId);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE isArchived = 0${ownerFilter.clause}`
+         WHERE ${inspectionIds ? 'session_id IN (SELECT value FROM json_each(?))' : 'isArchived = 0'}${ownerFilter.clause}`
       )
-      .all(...ownerFilter.params) as SessionRow[];
+      .all(...(inspectionIds ? [JSON.stringify(inspectionIds)] : []), ...ownerFilter.params) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },

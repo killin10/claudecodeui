@@ -1824,8 +1824,9 @@ test('Codex schema changes retire only affected native roles and preserve compat
   const codex = { ...selection, provider: 'codex' as const };
   const task = create();
   syncCodexToolVersions();
-  const bind = (id: string, role: 'executor' | 'reviewer', provider: 'codex' | 'pi' = 'codex', native = true) => {
-    const key = rozService.ensureRozSession(1, id, provider === 'codex' ? codex : selection, true, undefined, role);
+  db.exec("INSERT INTO roz_threads(id,owner,title,created_at,updated_at) VALUES('side',1,'Side',1,1)");
+  const bind = (id: string, role: 'executor' | 'reviewer', provider: 'codex' | 'pi' = 'codex', native = true, thread?: string) => {
+    const key = rozService.ensureRozSession(1, id, provider === 'codex' ? codex : selection, true, undefined, role, thread);
     sessionsDb.createAppSession(key, provider, root);
     rozDb.attachRuntimeSession(key, key);
     if (native) sessionsDb.assignProviderSessionId(key, key + '-thread');
@@ -1836,10 +1837,10 @@ test('Codex schema changes retire only affected native roles and preserve compat
   }).id);
   sessionsDb.assignProviderSessionId(handoff.session, 'review-enabled-thread');
   const keys = [bind('', 'executor'), bind(task, 'executor'), bind(task, 'reviewer'), handoff.rozSessionId,
-    bind(create(), 'executor', 'pi'), bind(create(), 'executor', 'codex', false)];
+    bind('', 'executor', 'codex', true, 'side'), bind(create(), 'executor', 'pi'), bind(create(), 'executor', 'codex', false)];
   const flags = () => keys.map(key => rozDb.getRozSessionRuntimeAndLegacy(key)!.legacyTools);
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(flags(), keys.map(() => 0));
   // Frozen immediately before adding choices to ask_user (bf4f2c8a).
   const prior = {
     main: 'b952f7c9c414b80c04550d8619d049cbb5abc6bb34266724bbc1b95a60084126',
@@ -1852,24 +1853,25 @@ test('Codex schema changes retire only affected native roles and preserve compat
     db.prepare('UPDATE app_config SET value=? WHERE key=?').run(value, 'roz.codex-tools.' + role);
   }
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [0, 1, 0, 1, 0, 0]);
-  assert.equal(db.prepare("SELECT value FROM app_config WHERE key='roz.codex-tools.side'").pluck().get(), prior.side);
+  // The shared history schema now advertises roz_side. Only reviewers lack history tools.
+  assert.deepEqual(flags(), [1, 1, 0, 1, 1, 0, 0]);
+  assert.notEqual(db.prepare("SELECT value FROM app_config WHERE key='roz.codex-tools.side'").pluck().get(), prior.side);
   db.exec("UPDATE roz_sessions SET legacy_tools=0; DELETE FROM app_config WHERE key LIKE 'roz.codex-tools.%'");
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [1, 1, 0, 1, 0, 0]);
+  assert.deepEqual(flags(), [1, 1, 0, 1, 1, 0, 0]);
   db.exec('UPDATE roz_sessions SET legacy_tools=0');
   const stale = db.prepare("UPDATE app_config SET value='old' WHERE key=?");
-  for (const [index, role] of ['main', 'executor', 'reviewer', 'handoff'].entries()) {
+  for (const [index, role] of ['main', 'executor', 'reviewer', 'handoff', 'side'].entries()) {
     assert.equal(stale.run('roz.codex-tools.' + role).changes, 1);
     syncCodexToolVersions();
     assert.deepEqual(flags(), keys.map((_, i) => Number(i === index)));
     db.exec('UPDATE roz_sessions SET legacy_tools=0');
     syncCodexToolVersions();
-    assert.deepEqual(flags(), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(flags(), keys.map(() => 0));
   }
   process.env.ROZ_FOLLOWUPS_MODE = 'off';
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(flags(), [1, 0, 0, 0, 1, 0, 0]);
   assert.notEqual(rozService.ensureRozSession(1, '', codex), keys[0]);
   assert.equal(sessionsDb.getSessionById(keys[0])!.provider_session_id, keys[0] + '-thread');
 });
