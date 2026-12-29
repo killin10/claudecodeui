@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -6,6 +6,14 @@ import { useTranslation } from 'react-i18next';
 import { copyTextToClipboard } from '@/shared/utils';
 
 const COPY_SUCCESS_TIMEOUT_MS = 2000;
+const ESTIMATED_MENU_WIDTH = 144; // min-w-36 at the default font size
+const MENU_EDGE_GAP = 8;
+
+function getMenuLeft(trigger: DOMRect, width: number) {
+  const viewport = window.innerWidth;
+  const left = trigger.left + trigger.width / 2 < viewport / 2 ? trigger.left : trigger.right - width;
+  return Math.max(MENU_EDGE_GAP, Math.min(left, viewport - width - MENU_EDGE_GAP));
+}
 
 type CopyFormat = 'text' | 'markdown';
 
@@ -75,7 +83,7 @@ const MessageCopyControl = ({
       const openUp = rect.bottom + ESTIMATED_MENU_HEIGHT + 8 > window.innerHeight;
       setMenuStyle({
         position: 'fixed',
-        right: Math.max(8, window.innerWidth - rect.right),
+        left: getMenuLeft(rect, ESTIMATED_MENU_WIDTH),
         zIndex: 1000,
         ...(openUp
           ? { bottom: window.innerHeight - rect.top + 4 }
@@ -84,6 +92,13 @@ const MessageCopyControl = ({
     }
     setIsDropdownOpen(true);
   };
+
+  // Labels and font sizes can make the menu wider than the estimate. Correct it before paint.
+  useLayoutEffect(() => {
+    if (!isDropdownOpen || !triggerRef.current || !menuRef.current) return;
+    const left = getMenuLeft(triggerRef.current.getBoundingClientRect(), menuRef.current.getBoundingClientRect().width);
+    setMenuStyle(style => style.left === left ? style : { ...style, left });
+  }, [isDropdownOpen, t]);
 
   const copyFormatOptions: CopyFormatOption[] = useMemo(
     () => [
@@ -234,7 +249,7 @@ const MessageCopyControl = ({
             <div
               ref={menuRef}
               style={menuStyle}
-              className="min-w-36 rounded-md border border-border bg-popover p-1 shadow-lg"
+              className="w-max min-w-36 max-w-[calc(100vw-16px)] rounded-md border border-border bg-popover p-1 shadow-lg"
             >
               {copyFormatOptions.map((option) => {
                 const isSelected = option.format === selectedFormat;
