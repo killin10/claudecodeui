@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Ellipsis, FileText, Info, MessageSquare, MessagesSquare, Pause, Play, RefreshCw, Square, Trash2 } from 'lucide-react';
+import { Ellipsis, FileText, Info, MessageSquare, MessagesSquare, Pause, Play, Radar, RefreshCw, Square, Trash2 } from 'lucide-react';
 
 import type { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
 import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
@@ -31,6 +31,7 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
 }) {
   const { t } = useTranslation('roz');
   const recurring = action === 'run_now' || action === 'rotate_session';
+  const probe = action === 'run_now' && task.sensorBound;
   // Only a detail snapshot knows about global pause and open runs outside the latest session.
   const [check, setCheck] = useState<string | null>(recurring ? null : '');
   // Reset the optional archive choice each time the confirmation opens.
@@ -45,7 +46,7 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
         const open = detail.hasOpenRun ?? detail.runs.some(run => run.state === 'queued' || run.state === 'active');
         if (detail.task.revision !== revision) setCheck(t('taskChanged'));
         else if (!canManageSchedule(detail.task) || open) setCheck(t('recurringBusy'));
-        else if (action === 'run_now' && detail.sensor) setCheck(t('sensorBlocked'));
+        else if (action === 'run_now' && detail.sensor?.probing) setCheck(t('sensorProbing'));
         else if (action === 'run_now' && (detail.schedulingPaused || detail.task.status === 'paused')) setCheck(t('recurringPaused'));
         else setCheck('');
       } catch (err) {
@@ -58,13 +59,13 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
 
   const stale = task.revision !== revision || task.deletion || task.worktree?.state === 'removing' ||
     (recurring && !canManageSchedule(task));
-  const problem = stale ? t('taskChanged') : check;
+  const problem = stale ? t('taskChanged') : probe && task.sensorProbing ? t('sensorProbing') : check;
   const destructive = action === 'delete' || action === 'stop';
   return (
     <Dialog open onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent aria-label={t(LABELS[action])} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm [overflow-wrap:anywhere]">
+      <DialogContent aria-label={t(probe ? 'probeNow' : LABELS[action])} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm [overflow-wrap:anywhere]">
         {recurring && <p className="font-semibold">{task.title}</p>}
-        <p>{t(PROMPTS[action], { title: task.title })}</p>
+        <p>{t(probe ? 'confirmProbeNow' : PROMPTS[action], { title: task.title })}</p>
         {action === 'rotate_session' && <label className="flex items-center gap-2">
           <input type="checkbox" checked={archive} onChange={event => setArchive(event.target.checked)} />
           {t('archivePrevious')}
@@ -105,8 +106,10 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   const idle = canManageSchedule(task);
 
   if (mutable && !closed && (schedule || paused)) {
-    if (idle && !paused) items.push({ key: 'run', label: t('runNow'), icon: Play, disabled: !!task.sensorBound,
-      description: task.sensorBound ? t('sensorBlocked') : undefined, onSelect: confirm('run_now') });
+    if (task.sensorBound || (idle && !paused)) items.push({
+      key: 'run', label: t(task.sensorBound ? 'probeNow' : 'runNow'), icon: task.sensorBound ? Radar : Play,
+      disabled: !idle || paused || task.sensorProbing, onSelect: confirm('run_now'),
+    });
     if (paused || ['running', 'queued', 'waiting'].includes(task.status)) {
       const action = paused ? 'resume' : 'pause';
       items.push({ key: action, label: t(action), icon: paused ? Play : Pause, onSelect: () => void command.send(task, action) });

@@ -113,7 +113,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   // Keep successful changes (including a partial save) until polling catches up with the command receipt.
   const [receipt, setReceipt] = useState<RozTask & { queuedRunId?: string; rotated?: boolean }>();
   const task = receipt && receipt.revision > detail.task.revision
-    ? { ...detail.task, ...receipt, displayStatus: receipt.status === detail.task.status ? detail.task.displayStatus : undefined }
+    ? { ...detail.task, ...receipt, sensorBound: receipt.sensorBound, displayStatus: receipt.status === detail.task.status ? detail.task.displayStatus : undefined }
     : detail.task;
   // Pin the editor to the inspected revision, including while polling refreshes the task.
   const [editingSensor, setEditingSensor] = useState<number>();
@@ -219,8 +219,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         </Link>
         {!readOnly && <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
           {task.trackingCron && <>
-            {detail.sensor && <span className="self-center text-xs text-muted-foreground">{t('sensorBlocked')}</span>}
-            <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused || !!task.sensorBound || !!detail.sensor} className={SECONDARY} />
+            <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused || !!detail.sensor?.probing} className={SECONDARY} />
             <RecurringActionButton {...recurring} action="rotate_session" className={SECONDARY} />
           </>}
           {['waiting', 'running', 'queued'].includes(task.status) && (

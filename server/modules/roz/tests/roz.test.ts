@@ -135,10 +135,11 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   const main = rozInstructions('');
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
   assert.match(main, /pass sensor with cron or use manage_task action sensor \(null to detach\)/);
+  assert.match(main, /Probe Now runs only the probe and wakes the model only for new events/);
   const previous = main.replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
     .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
-    '40e5a5bb96f013bb1c3061c29d539b701eb0b72a8b99d78cbf914cdf2b44db60');
+    '0c4971469c5a1205e454aa32f77551eaffb04afa942b44b245db32f8a7ed9854');
 });
 
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {

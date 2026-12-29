@@ -1220,7 +1220,7 @@ describe('roz UI', () => {
     const sensor = { config, probing:true, budgetBlocked:false, failures:1, alerted:true,
       recent:[{ at:new Date().toISOString(), durationMs:30, status:'error' as const, reason:'OFFLINE', newEvents:0 }] };
     view.rerender(recurringPage(bound, { sensor }));
-    expect(view.getByText('runNow').closest('button')).toHaveProperty('disabled', true);
+    expect(view.getByText('probeNow').closest('button')).toHaveProperty('disabled', true);
     expect(view.getByText('sensorAlert')).toBeTruthy();
     expect(view.getByText(JSON.stringify(config.command))).toBeTruthy();
     expect(view.getByText('sensorHistory').closest('details')).toHaveProperty('open',false);
@@ -1229,6 +1229,31 @@ describe('roz UI', () => {
     fireEvent.click(view.getByText('sensorDetach'));
     await waitFor(() => expect(rozApi.taskCommand).toHaveBeenLastCalledWith('routine',
       expect.objectContaining({ action:'sensor', revision:2, sensor:null })));
+  });
+
+  it('confirms an idle sensor probe without promising a queued run and locks it on pause or busy', async () => {
+    const task = { ...recurring, sensorBound: true };
+    const sensor = { config: { command: ['scan'] }, probing: false, budgetBlocked: false, failures: 0, alerted: false, recent: [] };
+    const refresh = vi.fn(async () => {});
+    const view = render(recurringPage(task, { sensor }, refresh));
+    const button = () => view.getByRole('button', { name: 'probeNow' });
+    expect(button()).toHaveProperty('disabled', false);
+    fireEvent.click(button());
+    expect(view.getByText('confirmProbeNow')).toBeTruthy();
+    view.rerender(recurringPage(task, { sensor: { ...sensor, probing: true } }, refresh));
+    expect(view.getByText('common:buttons.confirm')).toHaveProperty('disabled', true);
+    view.rerender(recurringPage(task, { sensor }, refresh));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...task, revision: 2 }));
+    fireEvent.click(view.getByText('common:buttons.confirm'));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', { action: 'run_now', revision: 1, requestId: expect.any(String) });
+    expect(view.queryByText('runQueued')).toBeNull();
+    for (const detail of [{ hasOpenRun: true }, { schedulingPaused: true }]) {
+      view.rerender(recurringPage({ ...task, revision: 2 }, { sensor, ...detail }));
+      expect(button()).toHaveProperty('disabled', true);
+    }
+    view.rerender(recurringPage({ ...task, revision: 2, status: 'paused' }, { sensor }));
+    expect(button()).toHaveProperty('disabled', true);
   });
 
   it('shows an empty run history and enabled controls before the first cron check', () => {
@@ -2489,6 +2514,34 @@ describe('roz UI', () => {
     await waitFor(() => expect(rozApi.taskList).toHaveBeenCalledTimes(2));
     expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action, revision: 3, requestId: expect.any(String),
       ...(action === 'rotate_session' && { archivePrevious: true }) });
+  });
+
+  it('disables the row probe while its sensor is active', async () => {
+    const task = { ...cronTask, sensorBound: true, sensorProbing: true };
+    const ui = renderList([task]);
+    fireEvent.click(await ui.findByRole('button', { name: /taskActions/ }));
+    expect(ui.getByRole('menuitem', { name: /probeNow/ })).toHaveProperty('disabled', true);
+  });
+
+  it.each([true, false])('rechecks the sensor before confirming a row probe (probing=%s)', async probing => {
+    const task = { ...cronTask, sensorBound: true };
+    const ui = renderList([task]);
+    rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task, runs: [], sensor: { probing } }));
+    fireEvent.click(await ui.findByRole('button', { name: /taskActions/ }));
+    fireEvent.click(ui.getByRole('menuitem', { name: 'probeNow' }));
+    expect(ui.getByText('confirmProbeNow')).toBeTruthy();
+    const confirm = ui.getByText('common:buttons.confirm');
+    if (probing) {
+      await ui.findByText('sensorProbing');
+      expect(confirm).toHaveProperty('disabled', true);
+      expect(rozApi.taskCommand).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(confirm).toHaveProperty('disabled', false));
+      rozApi.taskCommand.mockResolvedValueOnce(Response.json({}));
+      fireEvent.click(confirm);
+      await waitFor(() => expect(rozApi.taskList).toHaveBeenCalledTimes(2));
+      expect(rozApi.taskCommand).toHaveBeenCalledWith('detail', { action: 'run_now', revision: 3, requestId: expect.any(String) });
+    }
   });
 
   it('blocks globally paused runs and surfaces pause command failures', async () => {

@@ -24,7 +24,14 @@ type State = {
 };
 type Probe = Awaited<ReturnType<typeof runProbe>>;
 type Claim = NonNullable<ReturnType<typeof claimSensor>>;
-const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+const MAX_PROBES = 2;
+const active = new Map<string, { claim: Claim; controller: AbortController; done: Promise<void>; reschedule?: () => void }>();
+
+/** Roz task rows and run_now can check occupied slots without reading each sensor's config and cursor. */
+export function sensorActive(taskId: string) {
+  for (const slot of active.values()) if (slot.claim.taskId === taskId) return true;
+  return false;
+}
 
 function next(trigger: Trigger, now: number) {
   return Date.parse(nextScheduleTime({ cron: trigger.cron, timezone: trigger.timezone, runAt: null }, new Date(now))!);
@@ -63,7 +70,12 @@ export function configureSensor(owner: number, task: RozTask, value: unknown) {
     let directory = false;
     try { directory = statSync(cwd).isDirectory(); } catch { /* inaccessible or missing */ }
     if (!directory) throw new RozError('workspacePath');
-    if (probing(trigger, state ?? undefined)) throw new RozError('recurringBusy', 409);
+    if (probing(trigger, state ?? undefined)) {
+      // Only an in-process manual check can be superseded. Keep scheduled and recovered leases fenced.
+      const claim = active.get(trigger.id)?.claim;
+      if (!claim?.manual || claim.lease.id !== state?.lease?.id) throw new RozError('recurringBusy', 409);
+      cancelAfterCommit(trigger.id);
+    }
     spec.sensor = value;
     state ??= { cursor: null, failures: 0, alerted: false, lease: null, recent: [] };
     state.lease = null;
@@ -87,17 +99,19 @@ export function invalidateSensors(owner: number, taskId: string | null, resetTim
   }
 }
 
-function claimSensor(id: string, fire: number) {
+function claimSensor(id: string, fire: number, manual = false) {
+  if (active.size >= MAX_PROBES) return;
   const now = Date.now();
-  const row = rozDb.eligibleSensor(id, fire, now);
+  const row = rozDb.eligibleSensor(id, fire, now, manual);
   if (!row) return;
   const state: State = JSON.parse(row.state);
-  if (state.lease && Date.parse(state.lease.until) > now) return;
+  if (probing(row, state)) return;
   const config: RozSensorConfig = JSON.parse(row.spec).sensor;
   const lease = { id: randomUUID(), until: new Date(now + ((config.timeoutSec ?? 30) + 15) * 1000).toISOString() };
   const claimed = JSON.stringify({ ...state, lease });
   if (!rozDb.leaseSensor(id, fire, row.state, claimed)) return;
-  return { ...row, state: claimed, lease, config, cursor: state.cursor, scheduledFor: new Date(fire).toISOString() };
+  return { ...row, state: claimed, lease, config, cursor: state.cursor, manual,
+    scheduledFor: new Date(manual ? now : fire).toISOString() };
 }
 
 function conflict(trigger: string, result: Probe['result']) {
@@ -128,7 +142,7 @@ export function sensorSnapshotIntact(runId: string, raw: string) {
 
 function commit(claim: Claim, probe: Probe, cancelled: boolean, durationMs: number) {
   const now = Date.now();
-  const row = rozDb.eligibleSensor(claim.id, claim.fire, now);
+  const row = rozDb.eligibleSensor(claim.id, claim.fire, now, claim.manual);
   if (cancelled || !row || !active.has(row.id) || Date.parse(claim.lease.until) <= now ||
       row.owner !== claim.owner || row.taskId !== claim.taskId || row.revision !== claim.revision ||
       row.state !== claim.state || row.cwd !== claim.cwd || row.spec !== claim.spec ||
@@ -166,8 +180,9 @@ function commit(claim: Claim, probe: Probe, cancelled: boolean, durationMs: numb
   }
   state.lease = null;
   state.recent = [check, ...state.recent].slice(0,20);
-  const fire = next(row, Date.now());
-  rozDb.finishSensor(row.id, claim.lease.id, JSON.stringify(state), fire, check.runId ? now : null);
+  // A manual check may span the next cron point. Leave it due for the scheduler.
+  const fire = claim.manual ? row.fire : next(row, Date.now());
+  rozDb.finishSensor(row.id, claim.lease.id, JSON.stringify(state), fire, !claim.manual && check.runId ? now : null);
   return { ...check, failures: state.failures, alerted: state.alerted, nextFireAt: new Date(fire).toISOString() };
 }
 
@@ -192,7 +207,7 @@ async function execute(claim: Claim, signal: AbortSignal) {
 }
 
 function candidates() {
-  return active.size >= 2 ? [] : rozDb.sensorCandidates(Date.now(), [...active.keys()], 2 - active.size);
+  return active.size >= MAX_PROBES ? [] : rozDb.sensorCandidates(Date.now(), [...active.keys()], MAX_PROBES - active.size);
 }
 
 /** Roz worker ignores blocked/occupied probes when computing its next timer. */
@@ -200,23 +215,31 @@ export function nextSensorTime() {
   return candidates()[0]?.ready;
 }
 
+function startProbe(claim: Claim, reschedule?: () => void, onFinish?: () => void) {
+  const slot = { claim, controller: new AbortController(), done: Promise.resolve(), reschedule };
+  active.set(claim.id, slot);
+  slot.done = execute(claim, slot.controller.signal).finally(() => {
+    active.delete(claim.id);
+    slot.reschedule?.();
+    onFinish?.();
+  }).catch(() => console.error('[Roz] Sensor completion failed', claim.id));
+}
+
+/** run_now reserves the lease in the receipt transaction. Never spawn on a rollback or replay. */
+export function probeSensorNow(id: string, fire: number, onFinish: () => void) {
+  const claim = claimSensor(id, fire, true);
+  if (!claim) throw new RozError('recurringBusy', 409);
+  afterCommit(() => startProbe(claim, undefined, onFinish));
+}
+
 /** Start at most two probes without awaiting a script or taking a model slot. */
 export function launchSensors(reschedule?: () => void) {
+  // A worker tick can skip a due trigger while a manual probe holds its slot.
+  for (const slot of active.values()) slot.reschedule ??= reschedule;
   for (const { id, fire, ready } of candidates()) {
     if (ready > Date.now()) break;
-    const slot = { controller: new AbortController(), done: Promise.resolve() };
-    active.set(id, slot);
-    try {
-      const claim = getConnection().transaction(() => claimSensor(id, fire)).immediate();
-      if (!claim) { active.delete(id); continue; }
-      slot.done = execute(claim, slot.controller.signal).finally(() => {
-        active.delete(id);
-        reschedule?.();
-      }).catch(() => console.error('[Roz] Sensor completion failed', id));
-    } catch (error) {
-      active.delete(id);
-      throw error;
-    }
+    const claim = getConnection().transaction(() => claimSensor(id, fire)).immediate();
+    if (claim) startProbe(claim, reschedule);
   }
 }
 

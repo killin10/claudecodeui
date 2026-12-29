@@ -35,7 +35,7 @@ import { recordTaskEvent, referencedEvents, type quotedMessage, type taskContext
 import { RozError, rozStrings } from './roz-i18n.js';
 import { effectiveCwd, outputFileView, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { blockedWorktree, reopenWorktree } from './roz-worktree.js';
-import { configureSensor, invalidateSensors, launchSensors, sensorDetail } from './roz-sensor.js';
+import { configureSensor, invalidateSensors, launchSensors, probeSensorNow, sensorActive, sensorDetail } from './roz-sensor.js';
 import { wakeRozWorker } from './roz-wake.js';
 
 type RozRunInputBase = {
@@ -915,7 +915,8 @@ function taskList(owner: number, term: string, scope: RozTaskScope, offset: numb
       rows.push(...source.closed(limit - rows.length, Math.max(0, offset - live.length)));
     }
     source.attach(rows);
-    const items = rows.map(({ requirement: _requirement, criteria: _criteria, ...item }) => item);
+    const items = rows.map(({ requirement: _requirement, criteria: _criteria, ...item }) =>
+      item.sensorBound && sensorActive(item.id) ? { ...item, sensorProbing: true } : item);
     const nextOffset = paged && offset + items.length < total ? offset + items.length : null;
     return { items, counts, closedCount, total, nextOffset, now };
   })();
@@ -970,8 +971,8 @@ function requireIdleRecurring(item: RozTask) {
 }
 
 function runNow(owner: number, item: RozTask) {
-  if (item.sensorBound) invalid('actionUnavailable', 409);
   const { id } = item;
+  if (item.sensorBound && sensorActive(id)) invalid('recurringBusy', 409);
   const { paused, dailyRunLimit } = rozDb.getGovernance(owner);
   if (paused || item.status === 'paused') invalid('recurringPaused', 409);
   const now = Date.now();
@@ -985,6 +986,10 @@ function runNow(owner: number, item: RozTask) {
 
   rozDb.bumpTaskRevision(id, now);
   const current = task(owner, id);
+  if (item.sensorBound) {
+    probeSensorNow(cron.id, cron.nextFireAt, () => notifyTasksChanged(owner, id));
+    return current;
+  }
   // Keep manual checks separate from cron timing and trigger statistics.
   const { run } = schedule(owner, id, current, current.revision,
     'Manual run requested by the user. Follow the current task.requirement and all approval and review gates. Report material changes or problems with notify_user. Do not close the recurring task.');

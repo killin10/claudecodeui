@@ -456,7 +456,10 @@ export type RozTask = RozExecution & {
   updated: number;
 };
 /** Rows for the task browser and its header never include the two long instruction fields. */
-export type RozTaskListItem = Omit<RozTask, 'requirement' | 'criteria'>;
+export type RozTaskListItem = Omit<RozTask, 'requirement' | 'criteria'> & {
+  /** Live probe slot for disabling the quick action. Confirmation rechecks the durable lease. */
+  sensorProbing?: boolean;
+};
 /** Task browser filters, including the legacy paused deep link. */
 export type RozTaskScope = 'all' | 'attention' | 'active' | 'scheduled' | 'closed' | 'paused';
 /** Counts span the whole query, independent of the selected filter and loaded pages. */

@@ -46,11 +46,11 @@ export const rozSensorsDb = {
       Array<{ id: string; fire: number; ready: number }>;
   },
 
-  eligibleSensor(id: string, fire: number, now: number) {
+  eligibleSensor(id: string, fire: number, now: number, manual: boolean) {
     const day = new Date(now).toISOString().slice(0,10) + 'T00:00:00.000Z';
     return getConnection().prepare(`SELECT ${projection}, t.revision, t.cwd ${eligible}
-      AND tr.id=@id AND tr.next_fire_at=@fire AND tr.next_fire_at<=@now AND NOT (${overBudget})`)
-      .get({ id, fire, now, day }) as (Trigger & { revision: number; cwd: string; state: string }) | undefined;
+      AND tr.id=@id AND tr.next_fire_at=@fire AND (@manual OR tr.next_fire_at<=@now) AND NOT (${overBudget})`)
+      .get({ id, fire, now, day, manual: Number(manual) }) as (Trigger & { revision: number; cwd: string; state: string }) | undefined;
   },
 
   leaseSensor(id: string, fire: number, previous: string, next: string) {

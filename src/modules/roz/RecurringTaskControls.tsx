@@ -180,8 +180,8 @@ export function RecurringActionButton({ task, busy, blocked, change, clearError,
   // Pin the revision and reset the archive choice each time the dialog opens.
   const [draft, setDraft] = useState<{ revision: number; archivePrevious: boolean }>();
   const rotate = action === 'rotate_session';
-  const label = t(rotate ? 'rotateSession' : 'runNow');
-  const Icon = rotate ? RefreshCw : Play;
+  const label = t(rotate ? 'rotateSession' : task.sensorBound ? 'probeNow' : 'runNow');
+  const Icon = rotate ? RefreshCw : task.sensorBound ? Radar : Play;
   const disabled = busy || blocked;
   const stale = draft?.revision !== task.revision;
   return (
@@ -191,7 +191,7 @@ export function RecurringActionButton({ task, busy, blocked, change, clearError,
     }}>
       <DialogTrigger className={className} disabled={disabled} aria-haspopup="dialog"><Icon aria-hidden size={13} />{label}</DialogTrigger>
       <DialogContent aria-label={label} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm">
-        <p>{t(rotate ? 'confirmRotateSession' : 'confirmRunNow')}</p>
+        <p>{t(rotate ? 'confirmRotateSession' : task.sensorBound ? 'confirmProbeNow' : 'confirmRunNow')}</p>
         {rotate && draft && <label className="flex items-center gap-2">
           <input type="checkbox" className="accent-primary" checked={draft.archivePrevious}
             onChange={event => setDraft({ ...draft, archivePrevious: event.target.checked })} />

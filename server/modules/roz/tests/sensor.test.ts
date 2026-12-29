@@ -9,6 +9,7 @@ import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, 
 
 process.env.DATABASE_PATH = ':memory:';
 const { rozService, queueDueChecks } = await import('../roz.service.js');
+const { registerRozWorkerWaker } = await import('../roz-wake.js');
 const { reportResult } = await import('../roz-results.js');
 const { drainSensors, cancelSensors, nextSensorTime, sensorSnapshotIntact } = await import('../roz-sensor.js');
 const { runProbe, decodeProbe } = await import('../roz-sensor-probe.js');
@@ -68,7 +69,7 @@ test('additive, idempotent migration preserves the ordinary schedule and adds no
   assert.equal(rozService.detail(owner, id).runCount, 1);
 });
 
-test('Web binding applies next tick, forbids manual runs and removes only sensor on detach', async () => {
+test('Web binding applies next tick and removes only sensor on detach', async () => {
   const id = create();
   const db = getConnection();
   db.exec(`UPDATE roz_triggers SET spec_json='{"other":1}'`);
@@ -76,7 +77,6 @@ test('Web binding applies next tick, forbids manual runs and removes only sensor
     await assert.rejects(bind(id, sensor));
   await bind(id, { command: ['true'] });
   assert.deepEqual(state(id), { cursor:null, failures:0, alerted:false, lease:null, recent:[] });
-  await assert.rejects(change(id, { action:'run_now' }), { statusCode:409 });
   await bind(id, null);
   assert.equal(state(id), null);
   assert.deepEqual(JSON.parse(db.prepare('SELECT spec_json FROM roz_triggers').pluck().get() as string), { other:1 });
@@ -196,6 +196,156 @@ function runs() {
   return (getConnection().prepare('SELECT input FROM roz_runs ORDER BY seq').pluck().all() as string[])
     .map(raw => JSON.parse(raw).sensorBatch?.events);
 }
+function futureCron(id: string) {
+  getConnection().prepare('UPDATE roz_triggers SET next_fire_at=?, last_fired_at=? WHERE task_id=?')
+    .run(Date.now() + 600000, Date.now() - 60000, id);
+  return rozDb.listTaskTriggers(id);
+}
+
+test('manual noop claims once after commit, updates history and cursor without waking or moving cron', async t => {
+  const id = create();
+  await bind(id, config(noop));
+  const cron = futureCron(id);
+  const revision = rozService.task(owner, id).revision;
+  const request = { action: 'run_now', requestId: randomUUID(), revision };
+  let wakes = 0;
+  registerRozWorkerWaker(() => wakes++);
+  t.after(() => registerRozWorkerWaker(null));
+  const receipt = await executeTaskCommand(owner, id, request);
+  assert.equal(receipt.revision, revision + 1);
+  assert.ok(!('queuedRunId' in receipt));
+  assert.equal(rozService.detail(owner, id).sensor?.probing, true);
+  assert.equal(rozService.taskList(owner, '', 'all', 0, 10).items[0].sensorProbing, true);
+  const lease = state(id).lease;
+  assert.ok(lease);
+  assert.deepEqual(await executeTaskCommand(owner, id, request), receipt);
+  await assert.rejects(change(id, { action: 'run_now' }), { statusCode: 409, key: 'recurringBusy' });
+  assert.deepEqual(state(id).lease, lease);
+  await drainSensors();
+  const detail = rozService.detail(owner, id);
+  assert.equal(detail.task.revision, revision + 1);
+  assert.equal(detail.sensor?.probing, false);
+  assert.deepEqual(detail.sensor?.recent.map(check => check.status), ['noop']);
+  assert.deepEqual(state(id).cursor, noop.cursor);
+  assert.deepEqual(rozDb.listTaskTriggers(id), cron);
+  assert.equal(detail.runCount, 0);
+  assert.equal(wakes, 0);
+});
+
+test('manual change queues only fresh events with the probe time and shares cron deduplication', async t => {
+  const id = create();
+  const a = event('manual');
+  await bind(id, config(batch(a, a)));
+  const cron = futureCron(id);
+  let wakes = 0;
+  registerRozWorkerWaker(() => wakes++);
+  t.after(() => registerRozWorkerWaker(null));
+  const start = Date.now();
+  await change(id, { action: 'run_now' });
+  assert.deepEqual(runs(), []);
+  await drainSensors();
+  assert.deepEqual(runs(), [[a]]);
+  const [run] = rozDb.listEligibleRuns();
+  const scheduled = Date.parse(JSON.parse(run.input).scheduledFor);
+  assert.ok(scheduled >= start && scheduled <= Date.now());
+  assert.equal(state(id).recent[0].runId, run.id);
+  assert.deepEqual(state(id).cursor, { page: 2 });
+  assert.deepEqual(rozDb.listTaskTriggers(id), cron);
+  assert.equal(wakes, 1);
+  await assert.rejects(change(id, { action: 'run_now' }), { statusCode: 409, key: 'recurringBusy' });
+  consume();
+  await probe(id);
+  assert.equal(state(id).recent[0].reason, 'all_duplicates');
+  assert.deepEqual(runs(), [[a]]);
+});
+
+test('manual probes enforce pause, budget, lease and cron buffers before committing a revision', async () => {
+  const id = create();
+  await bind(id, config(noop));
+  const reject = async (key: string) => {
+    const revision = rozService.task(owner, id).revision;
+    await assert.rejects(change(id, { action: 'run_now' }), { statusCode: 409, key });
+    assert.equal(rozService.task(owner, id).revision, revision);
+  };
+  await change(id, { action: 'pause' });
+  await reject('recurringPaused');
+  await change(id, { action: 'resume' });
+  rozService.saveSettings(owner, { paused: true });
+  await reject('recurringPaused');
+  rozService.saveSettings(owner, { paused: false });
+  const db = getConnection();
+  futureCron(id);
+  db.prepare('UPDATE roz_triggers SET last_fired_at=? WHERE task_id=?').run(Date.now(), id);
+  await reject('triggerConflict');
+  futureCron(id);
+  db.prepare('UPDATE roz_triggers SET next_fire_at=? WHERE task_id=?').run(Date.now() + 5000, id);
+  await reject('triggerConflict');
+  due(id);
+  queueDueChecks();
+  await reject('recurringBusy');
+  await drainSensors();
+  futureCron(id);
+  const other = create();
+  due(other);
+  queueDueChecks();
+  rozDb.saveGovernance(owner, { paused: false, dailyRunLimit: 1, maxConcurrentRuns: 0 });
+  await reject('dailyLimitReached');
+  assert.equal(state(id).lease, null);
+});
+
+test('manual probes respect persisted leases, share both scheduler slots and rearm skipped cron checks', async () => {
+  const ids = [create(), create(), create()];
+  for (const id of ids) {
+    await bind(id, config(noop));
+    futureCron(id);
+  }
+  const [first, second, third] = ids;
+  const lease = { id: randomUUID(), until: new Date(Date.now() + 60000).toISOString() };
+  getConnection().prepare('UPDATE roz_triggers SET sensor_state=? WHERE task_id=?')
+    .run(JSON.stringify({ ...state(third), lease }), third);
+  const reject = () => assert.rejects(change(third, { action: 'run_now' }), { statusCode: 409, key: 'recurringBusy' });
+  await reject();
+  assert.deepEqual(state(third).lease, lease);
+  rozDb.releaseSensor(rozDb.sensorTriggers(owner, third)[0].id, lease.id);
+  await change(first, { action: 'run_now' });
+  await change(second, { action: 'run_now' });
+  await reject();
+  due(third);
+  let ready: number | undefined;
+  queueDueChecks(new Date(), () => { ready = nextSensorTime(); });
+  assert.equal(state(third).lease, null);
+  await drainSensors();
+  assert.ok(ready && ready <= Date.now());
+});
+
+test('replacing the sensor during a manual probe cancels its result and keeps the new config', async () => {
+  const id = create();
+  await bind(id, config(batch(event('late')), 100));
+  futureCron(id);
+  await change(id, { action: 'run_now' });
+  const replacement = config(noop);
+  await bind(id, replacement);
+  assert.equal(state(id).lease, null);
+  await drainSensors();
+  assert.deepEqual(rozService.detail(owner, id).sensor?.config, replacement);
+  assert.deepEqual(state(id).recent, []);
+  assert.equal(state(id).cursor, null);
+  assert.deepEqual(runs(), []);
+});
+
+test('manual probes do not escape a rolled back command receipt', async t => {
+  const id = create();
+  await bind(id, config(batch(event('rollback'))));
+  futureCron(id);
+  const revision = rozService.task(owner, id).revision;
+  t.mock.method(rozDb, 'insertCommand', () => { throw new Error('receipt failed'); });
+  await assert.rejects(change(id, { action: 'run_now' }), /receipt failed/);
+  assert.equal(rozService.detail(owner, id).sensor?.probing, false);
+  assert.equal(rozService.task(owner, id).revision, revision);
+  assert.equal(state(id).lease, null);
+  assert.deepEqual(runs(), []);
+});
+
 test('empty checks are silent; unique batches commit once and conflicting keys reject all events', async t => {
   const id = create();
   await bind(id, config(noop));
@@ -326,12 +476,17 @@ test('paused, waiting, queued, active and leased triggers stay out of the ordina
   assert.equal(runs().length,1);
 });
 
-test('cancellation never accepts a late result, resets an outage or releases a replacement lease', async () => {
+for (const mode of ['manual', 'scheduled']) test(mode + ' cancellation discards late results and preserves replacement leases', async () => {
   for (const action of ['pause','sensor','update_requirement','reschedule','stop','delete','shutdown','replace']) {
     const id = create();
     await bind(id,config(batch(event('late')),100));
-    due(id);
-    queueDueChecks();
+    if (mode === 'manual') {
+      futureCron(id);
+      await change(id, { action: 'run_now' });
+    } else {
+      due(id);
+      queueDueChecks();
+    }
     assert.ok(state(id).lease);
     if (action === 'shutdown') cancelSensors();
     else if (action === 'replace') getConnection().prepare(`UPDATE roz_triggers
