@@ -256,7 +256,7 @@ test('equal-time task pages consume each delivery once and preserve the task cur
       SELECT printf('t%02d',i),1,'t','','',0,'m',unixepoch()*1000,'completed','result-'||i FROM n`);
   const seen: string[][] = [];
   const run = () => rozConsolidation.run(1,async (_,prompt)=>{
-    seen.push(JSON.parse(prompt.split('\n').at(-1)!).completedTasks);
+    seen.push(JSON.parse(prompt.split('\n').at(-1)!).completedTasks.map((task: {summary:string}) => task.summary));
     return noChanges;
   });
   await run();

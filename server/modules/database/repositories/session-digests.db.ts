@@ -219,10 +219,10 @@ export const sessionDigestsDb = {
   // Delivery projection only: never read task transcripts or re-summarize task events.
   taskIncrements(owner: number, since: number, afterId: string) {
     return getConnection().prepare(`
-      SELECT t.id,t.updated,${taskSummary} AS summary FROM roz_tasks t ${taskWhere}
+      SELECT t.id,t.updated,t.title,t.cwd,${taskSummary} AS summary FROM roz_tasks t ${taskWhere}
       AND t.origin_thread_id IS NULL AND t.status='completed' AND trim(${taskSummary})<>''
       AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
-    `).all(owner,since,afterId) as { id:string; updated:number; summary:string }[];
+    `).all(owner,since,afterId) as { id:string; updated:number; title:string; cwd:string; summary:string }[];
   },
   search(owner: number, input: Search, threadId?: string) {
     const terms = input.query?.trim().split(/\s+/).filter(Boolean) ?? [];

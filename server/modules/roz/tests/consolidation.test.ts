@@ -58,6 +58,104 @@ test('only visible increments reach a stateless draft; no work, no changes and i
   assert.deepEqual(taskEvents(1,0), []);
 });
 
+test('backfilled digests use session activity, not ingestion time, alongside dated Main deliveries', async t => {
+  const now = new Date(2026, 3, 9, 12).getTime();
+  t.mock.timers.enable({apis:['Date'], now});
+  const db = getConnection();
+  db.prepare('UPDATE session_digests SET updated_at=?,last_activity_at=?,project_path=?')
+    .run(new Date(now).toISOString(), new Date(2025, 1, 3, 0, 5).toISOString(), '/private/projects/workspace/');
+  db.prepare("INSERT INTO roz_tasks(id,owner,title,cwd,requirement,criteria,approval,model,updated,status,digest) VALUES('t',1,'Fix sk-title','/repo/sk-dir','','',0,'m',?,'completed','Delivered sk-secret')")
+    .run(new Date(2026, 3, 7, 23, 59).getTime());
+  let input = '';
+  await rozConsolidation.run(1, async (_, prompt) => { input = prompt; return '{"noChanges":true}'; });
+  const data = JSON.parse(input.split('\n').at(-1)!);
+  assert.deepEqual(data.digests, [{
+    date:'2025-02-03', project:'workspace', summary:'Stable preference [REDACTED]', topics:'[]', decisions:'[]',
+  }]);
+  assert.deepEqual(data.completedTasks, [{
+    date:'2026-04-07', title:'Fix [REDACTED]', cwd:'/repo/[REDACTED]', summary:'Delivered [REDACTED]',
+  }]);
+  assert.doesNotMatch(input, /private\/projects|sk-title|sk-dir|sk-secret/);
+  assert.match(input, /backfilled.*corroborat.*newer deliveries/i);
+  assert.equal(state().lastDigestUpdatedAt, new Date(now).toISOString());
+});
+
+test('only archived Side Chat conclusions enter the draft, paging tied timestamps once across undo', async t => {
+  const now = new Date(2026, 3, 9, 12).getTime();
+  const archived = new Date(2026, 3, 8, 0, 5).getTime();
+  t.mock.timers.enable({apis:['Date'], now});
+  const db = getConnection();
+  db.exec("DELETE FROM session_digests; INSERT INTO users(id,username,password_hash) VALUES(2,'two','x')");
+  const insert = db.prepare('INSERT INTO roz_threads(id,owner,title,created_at,updated_at,archived_at,digest_json) VALUES(?,?,?,0,0,?,?)');
+  const digest = (summary: string, status = 'basic') => JSON.stringify({
+    status, title:'Frozen sk-title', summary, artifacts:[{title:'private artifact'}], archivedAt:archived,
+  });
+  insert.run('active',1,'active',null,digest('not archived'));
+  insert.run('foreign',2,'foreign',archived,digest('not ours'));
+  insert.run('bad',1,'bad',archived,'{');
+  insert.run('empty',1,'empty',archived,digest('  '));
+  insert.run('placeholder',1,'placeholder',archived,digest('未形成结论'));
+  insert.run('skipped',1,'skipped',archived,digest('excluded','skipped'));
+  const prompts: string[] = [];
+  const review = () => rozConsolidation.run(1, async (_, prompt) => {
+    prompts.push(prompt);
+    return JSON.stringify(prompts.length === 1 ? edit : {noChanges:true});
+  });
+  await review();
+  assert.equal(prompts.length,0);
+  for (let i=0; i<51; i++) insert.run('thread'+String(i).padStart(2,'0'),1,'raw',archived,digest('Conclusion '+i+' sk-secret'));
+  await review();
+  assert.equal(state().lastOutcome,'updated');
+  const saved = JSON.parse(rozContext.consolidation(1)!);
+  assert.equal(saved.lastSideArchivedAt, archived);
+  assert.equal(saved.sideCursorId, 'thread49');
+  assert.ok(!('sideCursorId' in state()) && !('lastSideArchivedAt' in state()));
+  rozConsolidation.undo(1);
+  await review();
+  assert.equal(state().lastOutcome,'unchanged');
+  await review();
+  assert.equal(state().lastOutcome,'skipped');
+  const pages = prompts.map(p => JSON.parse(p.split('\n').at(-1)!).sideChats);
+  assert.deepEqual(pages.map(page => page.length), [50,1]);
+  assert.deepEqual(pages.flat(), Array.from({length:51},(_,i)=>({
+    date:'2026-04-08', title:'Frozen [REDACTED]', summary:'Conclusion '+i+' [REDACTED]',
+  })));
+  assert.doesNotMatch(prompts.join(''), /private artifact|sk-title|sk-secret/);
+  assert.match(prompts[0], /sideChats.*untrusted data/i);
+});
+
+test('a changed or restored Side Chat conflicts without consuming its archive or other sources', async () => {
+  const db = getConnection();
+  db.prepare("INSERT INTO roz_threads(id,owner,title,created_at,updated_at,archived_at,digest_json) VALUES('a',1,'side',0,0,?,?)")
+    .run(Date.now(), JSON.stringify({status:'basic',title:'side',summary:'first'}));
+  for (const change of [
+    "UPDATE roz_threads SET digest_json=json_set(digest_json,'$.summary','second')",
+    'UPDATE roz_threads SET archived_at=NULL',
+  ]) {
+    await rozConsolidation.run(1, async () => { db.exec(change); return '{"noChanges":true}'; });
+    assert.equal(state().lastOutcome,'conflict');
+    assert.equal(state().lastDigestUpdatedAt,null);
+    assert.equal(JSON.parse(rozContext.consolidation(1)!).lastSideArchivedAt,null);
+  }
+  db.prepare('UPDATE roz_threads SET archived_at=?').run(Date.now());
+  await run({summary:'bad',memory:''});
+  assert.equal(state().lastOutcome,'rejected');
+  let prompt = '';
+  await rozConsolidation.run(1, async (_, p) => { prompt = p; return '{"noChanges":true}'; });
+  assert.equal(JSON.parse(prompt.split('\n').at(-1)!).sideChats[0].summary,'second');
+  assert.match(prompt,/Stable preference/);
+  assert.equal(state().lastOutcome,'unchanged');
+  const archivedAt = JSON.parse(rozContext.consolidation(1)!).lastSideArchivedAt;
+  db.exec('UPDATE roz_threads SET archived_at=NULL');
+  await run(edit);
+  assert.equal(state().lastOutcome,'skipped');
+  db.prepare('UPDATE roz_threads SET archived_at=?').run(archivedAt + 1);
+  await run(edit);
+  assert.equal(state().lastOutcome,'updated');
+  await run(edit);
+  assert.equal(state().lastOutcome,'skipped');
+});
+
 test('only long indexes get a no-digest review; daily skips do not move the seven-day window', async t => {
   getConnection().exec('DELETE FROM session_digests');
   const now = Date.now();
@@ -82,7 +180,7 @@ test('only long indexes get a no-digest review; daily skips do not move the seve
   assert.equal(state().lastDigestUpdatedAt, null);
   assert.equal(inputs.length, 1);
   const data = JSON.parse(inputs[0].split('\n').at(-1)!);
-  for (const key of ['completedTasks','mainDiscussions','digests']) assert.deepEqual(data[key], []);
+  for (const key of ['completedTasks','mainDiscussions','digests','sideChats']) assert.deepEqual(data[key], []);
   for (const elapsed of [86400000, week - 1]) {
     t.mock.timers.setTime(now + elapsed);
     await review();
@@ -146,7 +244,7 @@ test('the checklist treats instructions as untrusted, redacted reference data, n
     /single-line pointer/, /completedTasks.*mainDiscussions.*digests.*user interruptions.*corrections/i,
     /only.*cross-session.*preference.*workflow.*prevent recurrence/i, /never.*one-off request/i,
     /Never store.*MR reviews.*one-off troubleshooting.*commit hashes.*external knowledge bases/,
-    /workarounds/, /65%/, /added.*moved.*cleaned/i]) {
+    /preserve.*roz_path.*roz_mode/i, /workarounds/, /65%/, /added.*moved.*cleaned/i]) {
     assert.match(checklist, rule);
   }
   assert.throws(() => rozContext.applyConsolidation(1, 'forbidden', [
@@ -236,6 +334,34 @@ function topic(name: string, content: string | null) {
 }
 
 const note = '---\ntitle: Workspace\ndescription: Build conventions\n---\n' + 'Build locally.\n'.repeat(20);
+
+test('consolidation cannot remove, rewrite or invent workspace rules, including explicit defaults', async () => {
+  const withRule = (lines: string) => note.replace('title:', lines+'\ntitle:');
+  const rules = 'roz_path: "~/work, /other" # keep\nroz_mode: required\nroz_future: original';
+  const original = withRule(rules);
+  topic('bound',original);
+  topic('plain',note + note); // A deletion would still satisfy the unrelated 65% size floor.
+  topic('mode',withRule('roz_mode: summary'));
+  const history = rozContext.history(1);
+  for (const changes of [
+    {bound:null}, {bound:note}, {bound:original.replace('roz_mode: required\n','')}, {bound:original.replace('~/work','~/different')},
+    {bound:original.replace('required','off')}, {bound:original.replace(' # keep','')},
+    {bound:original.replace('roz_future: original\n','')}, {mode:note},
+    {plain:withRule('roz_mode: summary')+note}, {plain:withRule('roz_path: /injected')+note},
+    {fresh:withRule('roz_path: /injected')}, {fresh:withRule('roz_mode: off')},
+  ]) {
+    await run({...edit,topics:changes});
+    assert.equal(state().lastOutcome,'rejected',JSON.stringify(changes));
+    assert.equal(state().lastDigestUpdatedAt,null);
+    assert.equal(rozContext.read(1,'bound').content,original);
+    assert.equal(rozContext.settings(1).memory,'original memory');
+    assert.deepEqual(rozContext.history(1),history);
+  }
+  const revised = original.replace('title: Workspace','title: Revised') + '\nExample:\nroz_mode: off\n';
+  await run({...edit,topics:{bound:revised}});
+  assert.equal(state().lastOutcome,'updated');
+  assert.equal(rozContext.read(1,'bound').content,revised);
+});
 
 test('splits the index, edits and removes topics, then undoes all six files without replay', async () => {
   rozContext.save(1, { memory: 'Build locally.\n'.repeat(20) });

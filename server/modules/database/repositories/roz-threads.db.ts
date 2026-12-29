@@ -320,6 +320,21 @@ export const rozThreadsDb = {
     if (count) console.error('[Roz] Disabled invalid Side Chat triggers', { count });
   },
 
+  // Filter before pagination. Use only the frozen, exclusion-aware archive, never live thread text.
+  threadDigestIncrements(owner: number, since: number, afterId: string) {
+    return getConnection().prepare(`
+      SELECT id, archived_at AS archivedAt, json_extract(digest_json,'$.title') AS title,
+        json_extract(digest_json,'$.summary') AS summary
+      FROM roz_threads WHERE owner=? AND archived_at IS NOT NULL AND (archived_at,id)>(?,?)
+        AND CASE WHEN json_valid(digest_json) THEN
+          json_extract(digest_json,'$.status')='basic' AND json_type(digest_json,'$.title')='text'
+          AND json_type(digest_json,'$.summary')='text'
+          AND trim(json_extract(digest_json,'$.summary'),char(9,10,13,32)) NOT IN ('','未形成结论')
+        END
+      ORDER BY archived_at,id LIMIT 50
+    `).all(owner,since,afterId) as { id:string; archivedAt:number; title:string; summary:string }[];
+  },
+
   threadDigestRows(owner: number, id?: string) {
     return getConnection()
       .prepare(

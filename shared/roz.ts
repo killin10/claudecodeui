@@ -199,7 +199,12 @@ export function memoryRule(content: string) {
   if (brokenRule || paths.length > 3 || !paths.every(validDirectory)
     || (mode !== 'summary' && mode !== 'required' && mode !== 'off')) policy = 'invalid';
   else if (paths.length) policy = mode;
-  return { path, paths, mode, policy, editable: !!fields };
+  // Consolidation may edit title/description, but must preserve even explicit defaults,
+  // unknown fields, quoting and inline comments that the normalized policy cannot represent.
+  const protectedLines = end < 0 ? [] : lines.slice(1, end)
+    .map(line => line.replace(/\r$/, ''))
+    .filter(line => line.trim() && !/^(?:title|description)\s*:/.test(line));
+  return { path, paths, mode, policy, editable: !!fields, protectedLines };
 }
 
 /** Patch one supported field in the same Markdown draft, without reformatting unrelated lines. */

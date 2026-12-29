@@ -447,7 +447,7 @@ export const rozDigestService = {
       title:day.title, status:day.status, summary:day.summary, topics:day.topics, decisions:day.decisions,
       artifacts:day.artifacts, openItems:day.openItems, lastActivityAt:day.lastActivityAt, link:day.link,
     }));
-    // Only on-demand retrieval includes archived Side Chats. Never feed this union to consolidation.
+    // Search includes archive labels. Consolidation reads a separate, summary-only increment.
     const side = params.kind==='task' || params.projectPath || params.onlyOpenItems ? [] :
       rozDb.threadDigestRows(owner,threadId).flatMap(({id,digest})=>{
         const d = JSON.parse(digest) as RozThreadDigest;
