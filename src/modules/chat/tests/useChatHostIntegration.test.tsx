@@ -47,6 +47,32 @@ const aside: ChatMessage = {
 };
 
 describe('useChatHostIntegration', () => {
+  it('exposes timeline sends without an assistant and revokes stale or unconfirmed senders', async () => {
+    const sendHostText = vi.fn(async () => 'sent' as const);
+    const params = {
+      sendHostText, visibleMessages: [], chatMessages: [], historySettled: true,
+      hasMoreMessages: false, allMessagesLoaded: true, isLoadingAllMessages: false, isLoadingSessionMessages: false,
+      isLoadingMoreMessages: false, loadOlderMessages: vi.fn(), setInput: vi.fn(), textareaRef: { current: null },
+    };
+    const renderTimelineEvent = vi.fn<NonNullable<ChatHostExtension['renderTimelineEvent']>>(() => null);
+    const { result, rerender } = renderWithExtension({ renderTimelineEvent }, params);
+    const helpers = () => {
+      result.current.renderHostEvent!(makeHostEvent('step', ''));
+      return renderTimelineEvent.mock.calls.at(-1)![1];
+    };
+    const first = helpers();
+    expect(first.busy).toBe(false);
+    expect(await first.sendText!('go')).toBe('sent');
+    for (const blocked of [{ historySettled: false }, { historyFailed: true }, { isLoadingSessionMessages: true },
+      { processing: true }, { chatMessages: [{ type: 'user', timestamp: '', id: 'local_old' }, makeMessage('answer', '')] }]) {
+      rerender({ ...params, ...blocked });
+      expect(helpers().busy).toBe(true);
+    }
+    rerender({ ...params, sendHostText: vi.fn() });
+    expect(await first.sendText!('late')).toBe('failed');
+    expect(sendHostText).toHaveBeenCalledOnce();
+  });
+
   it('binds inline replies to the complete native tail and revokes stale send callbacks', async () => {
     const question = { ...makeMessage('question', ''), id: 'answer' };
     const sendHostText = vi.fn(async () => 'sent' as const);

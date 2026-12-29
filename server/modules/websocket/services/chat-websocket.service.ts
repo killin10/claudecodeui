@@ -332,11 +332,15 @@ async function dispatchRun(
 
   if (!run) {
     if (ws) {
+      // Correlate the refused click without idling the winning tab's active turn.
+      const { receipt, rozDeliveryReplyId } = data.options ?? {};
+      const shortcut = typeof receipt === 'string' && /^[a-f0-9]{32}$/.test(receipt) && Number.isSafeInteger(rozDeliveryReplyId);
       sendProtocolError(
         ws,
         'RUN_IN_PROGRESS',
         `Session "${sessionId}" already has a run in progress.`,
-        sessionId
+        sessionId,
+        shortcut ? { receipt, rozDeliveryReplyId } : {},
       );
     }
     return { started: false, error: 'A run is already in progress for this session.', reason: 'busy' };

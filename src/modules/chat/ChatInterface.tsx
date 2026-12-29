@@ -103,6 +103,8 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const sessionStore = useSessionStore();
+  const userMessageCount = useCallback((session: string, text: string) => sessionStore.getMessages(session)
+    .filter(row => row.role === 'user' && row.content === text).length, [sessionStore]);
   // Tracks whether the in-session Model Library dialog opened from the composer model menu is visible.
   const [isModelLibraryOpen, setIsModelLibraryOpen] = useState(false);
   const handleOpenModelLibrary = useCallback(() => setIsModelLibraryOpen(true), []);
@@ -147,6 +149,7 @@ function ChatInterface({
     isLoadingSessionMessages,
     historySettled,
     historyOffsetRef,
+    reloadHistory,
     onRetryHistory,
     isLoadingMoreMessages,
     hasMoreMessages,
@@ -368,6 +371,7 @@ function ChatInterface({
     supportsSteering,
     preservesBackgroundWorkOnNewTurn,
     isRozHost: Boolean(hostExecution),
+    userMessageCount,
     onSessionProcessing,
     onSessionEstablished: handleSessionEstablished,
     onFileOpen,
@@ -639,6 +643,7 @@ function ChatInterface({
     isLoadingSessionMessages,
     historySettled,
     historyFailed: Boolean(onRetryHistory),
+    reloadHistory,
     historyOffsetRef,
     scrollContainerRef,
     isLoadingMoreMessages,

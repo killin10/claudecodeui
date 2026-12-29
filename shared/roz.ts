@@ -628,13 +628,36 @@ export type RozChoices = {
   items: { id: string; label: string; description?: string; recommended?: boolean }[];
 };
 
+function line(v: unknown, max: number): v is string {
+  return typeof v === 'string' && !!v.trim() && Array.from(v.trim()).length <= max &&
+    !/[\p{Cc}\p{Cf}\u2028\u2029<>|]/u.test(v) && !/(?:https?:\/\/|javascript:|data:|\]\()/i.test(v);
+}
+
+/** Both the card and chat transaction use this exact Markdown anchor, never a model-provided link. */
+export function rozDeliveryReplyPrefix(id: number, title: string) {
+  const label = title.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/[\\[\]`*_<>~&]/g, '\\$&');
+  return `[${label}](/roz#roz-event-${id}) `;
+}
+
+/** Delivery reports and timeline readers accept only complete, directly sendable phrases. */
+export function parseRozNextSteps(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length > 3) return;
+  const items: string[] = [];
+  for (const value of raw) {
+    if (!line(value, 40) || Array.from(value).length > 40 ||
+        /[\[\]`\p{Cs}]|:\/\/|www\.|(?:mailto|file|vbscript):/iu.test(value)) return;
+    const item = value.trim();
+    if (/^[/!$]/.test(item) || items.includes(item)) return;
+    items.push(item);
+  }
+  if (new TextEncoder().encode(JSON.stringify(raw)).length <= 4096) return items;
+}
+
 /** Validate both untrusted report data and readable chat fences without silently dropping fields. */
 export function parseRozChoices(raw: unknown): RozChoices | undefined {
   const record = (v: unknown, keys: string[]): v is Record<string, unknown> =>
     !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(key => keys.includes(key));
-  const line = (v: unknown, max: number): v is string =>
-    typeof v === 'string' && !!v.trim() && Array.from(v.trim()).length <= max &&
-    !/[\p{Cc}\p{Cf}\u2028\u2029<>|]/u.test(v) && !/(?:https?:\/\/|javascript:|data:|\]\()/i.test(v);
+
   if (!record(raw, ['mode', 'items']) || (raw.mode !== 'single' && raw.mode !== 'multiple') ||
       !Array.isArray(raw.items) || raw.items.length < 2 || raw.items.length > 6 ||
       new TextEncoder().encode(JSON.stringify(raw)).length > 4096) return;
@@ -702,6 +725,8 @@ export type RozTaskEvent = {
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;
+  /** Only present on a still actionable final delivery in a writable thread. */
+  nextSteps?: string[];
   /** Original interaction prompt, distinct from the full question card with its draft. */
   question?: string | null;
   /** Only projected for the current, writable version of an executor question. */

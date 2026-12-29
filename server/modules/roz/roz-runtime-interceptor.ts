@@ -15,8 +15,6 @@ import { managedWorktrees } from '@/modules/worktrees/index.js';
 import { AppError, dispatchIdentity } from '@/shared/index.js';
 import type {
   ActiveRozRunContext,
-  RozExecution,
-  ProviderRuntimeWriter,
   RuntimeRunInterceptor,
 } from '@/shared/index.js';
 
@@ -24,14 +22,7 @@ import { memorySource, requireReadyWorktree } from './roz-worktree.js';
 import { runObservations } from './roz-run-stats.js';
 import { rozContext } from './roz-context-store.js';
 
-type RozChatRunner = (
-  sessionId: string,
-  owner: number,
-  content: string,
-  writer: ProviderRuntimeWriter,
-  run: (writer: ProviderRuntimeWriter, execution: RozExecution) => Promise<unknown>,
-  reply?: unknown,
-) => Promise<unknown>;
+type RozChatRunner = typeof import('./roz-session.js').runRozChat;
 
 /**
  * Loopback HTTP path for Roz MCP tool calls.
@@ -102,7 +93,9 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
     if (!session || !rozSession(session.session_id) || session.provider !== provider.id) {
       return Promise.reject(new Error('Roz session not found.'));
     }
-    const { followupReceipt, rozMessageReply, ...runtimeOptions } = options;
+    const { followupReceipt, rozMessageReply, rozDeliveryReplyId, receipt, ...runtimeOptions } = options;
+    const delivery = rozDeliveryReplyId !== undefined || receipt !== undefined
+      ? { rozDeliveryReplyId, receipt } : undefined;
     return runChat(session.session_id, Number(writer.userId), command, writer, async (output, selection) => {
       if (provider.id !== selection.provider) throw new Error('Roz executor changed.');
       const owner = Number(writer.userId);
@@ -167,7 +160,7 @@ export function createRozRuntimeInterceptor(runChat: RozChatRunner): RuntimeRunI
       } finally {
         sample.seal();
       }
-    }, rozMessageReply);
+    }, rozMessageReply, delivery);
   };
 }
 

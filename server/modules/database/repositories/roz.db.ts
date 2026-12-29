@@ -135,6 +135,7 @@ const ROZ_TIMELINE_ENTRIES_TABLE_COLUMNS_SQL = `
   event_provider TEXT,
   event_model TEXT,
   files_reported INTEGER NOT NULL DEFAULT 0,
+  next_steps_json TEXT,
   event_time INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 `;
@@ -891,6 +892,9 @@ export function initializeRoz(db: Database) {
         if (!getColumnNames(db, table).includes(column)) {
           db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT REFERENCES roz_threads(id)`);
         }
+      }
+      if (!getColumnNames(db, 'roz_timeline_entries').includes('next_steps_json')) {
+        db.exec('ALTER TABLE roz_timeline_entries ADD COLUMN next_steps_json TEXT');
       }
       const mainIndex = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_roz_sessions_current_main'").pluck().get();
       if (typeof mainIndex === 'string' && !/\bthread_id IS NULL/i.test(mainIndex)) {

@@ -24,7 +24,7 @@ import {
 } from '@/shared/constants';
 import { useWorkspaceHost } from '@/shared/context/WorkspaceHostContext';
 import { readUserPreference } from '@/shared/userSettings';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
+import type { ChatAssistantReply, AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome,QueuedSendOptions,ChatAttachment,ChatMessage,PendingPermissionRequest,PermissionMode,SessionEstablishedContext,Project,ProjectSession,LLMProvider,SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { shouldTrackExplicitPermissionChoice } from '@/modules/chat/utils/providerPermissionPolicy';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
@@ -99,6 +99,7 @@ type UseChatComposerStateArgs = {
   onClearContext?: () => void;
   scrollToBottom: () => void;
   addMessage: (msg: ChatMessage) => void;
+  userMessageCount?: (session: string, text: string) => number;
   setIsUserScrolledUp: (isScrolledUp: boolean) => void;
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
@@ -129,7 +130,8 @@ type CommandExecutionResult = {
 
 type SubmitOptions = {
   /** An inline host reply never consumes the user's own draft, references or files. */
-  hostReply?: { text: string; hostReference?: ChatMessage['hostReference']; sent: boolean };
+  hostReply?: { text: string; hostReference?: ChatMessage['hostReference']; sent: boolean;
+    dispatch?: Parameters<ChatAssistantReply['sendText']>[2] };
   /**
    * Send the text as a chat message even when it starts with "/" (or is
    * "help"). Set only for the re-submit of a custom command's expanded body:
@@ -305,6 +307,7 @@ export function useChatComposerState({
   onClearContext,
   scrollToBottom,
   addMessage,
+  userMessageCount,
   setIsUserScrolledUp,
   setPendingPermissionRequests,
   routeSessionId = null,
@@ -1582,7 +1585,7 @@ export function useChatComposerState({
       if (outgoing === null) return;
       // Persist the typed text, not the host-expanded payload, before any
       // dispatch or echo. A queued re-dispatch must not reorder history.
-      if (!queuedSubmission && !saveInputHistory(currentInput, targetSessionId)) {
+      if (!queuedSubmission && !inline?.dispatch && !saveInputHistory(currentInput, targetSessionId)) {
         // Allocation has already navigated away from the project draft.
         if (!sessionKey && !logicalScope && !readDraftText(targetSessionId)) {
           writeDraftText(targetSessionId, currentInput);
@@ -1613,6 +1616,24 @@ export function useChatComposerState({
       };
       // Host validation can outlast a connection. A refused socket write must not
       // clear the draft, echo it, or mark the session as processing.
+      if (inline?.dispatch) {
+        // This is not an optimistic send. Native history can arrive while the receipt is in flight.
+        const count = () => userMessageCount?.(targetSessionId, outgoing) ?? 0;
+        const before = count();
+        try {
+          await inline.dispatch(() => sendMessage(frame), () => {
+            inline.sent = true;
+            onSessionProcessing?.(targetSessionId, { statusText: null, canInterrupt: true });
+          });
+        } catch {
+          return;
+        }
+        if (!inline.sent || sessionKeyRef.current !== targetSessionId || draftScopeRef.current !== submittedScope || count() > before) return;
+        addMessage(userMessage);
+        setIsUserScrolledUp(false);
+        scrollToBottom();
+        return;
+      }
       if (inline) {
         const sent: unknown = sendMessage(frame);
         if (sent === false) return;
@@ -1702,6 +1723,7 @@ export function useChatComposerState({
       sendMessage,
       sessionKey,
       addMessage,
+      userMessageCount,
       setInput,
       setIsUserScrolledUp,
       slashCommands,
@@ -1743,9 +1765,9 @@ export function useChatComposerState({
     [submitMessage],
   );
 
-  const sendHostText = useCallback(async (text: string, hostReference?: ChatMessage['hostReference']) => {
+  const sendHostText = useCallback<ChatAssistantReply['sendText']>(async (text, hostReference, dispatch) => {
     if (inputValueRef.current || attachedFiles.length || referenceRef.current || editingAnchorId) return 'draft' as const;
-    const hostReply = { text, hostReference, sent: false };
+    const hostReply = { text, hostReference, dispatch, sent: false };
     await handleSubmit(createFakeSubmitEvent(), undefined, { hostReply, skipCommandInterception: true });
     return hostReply.sent ? 'sent' as const : 'failed' as const;
   }, [attachedFiles.length, editingAnchorId, handleSubmit]);

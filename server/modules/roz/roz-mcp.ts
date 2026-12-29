@@ -216,8 +216,9 @@ const reportTools = [
       } },
     } },
   }, ['eventKey','summary','question']),
-  tool('deliver_result', 'Send the finished result to the main conversation and complete the task.', {
+  tool('deliver_result', 'Send the finished result to the main conversation and complete the task. Omit nextSteps by default. Only offer up to three short, verbatim user replies for a clear optional next step. No approvals, authorizations, commands, links, required answers or repetition in the summary.', {
     ...reportFields, digest: { type: 'string', maxLength: 400 }, approvalDecision: text,
+    nextSteps: { type: 'array', maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 40 } },
     decision: {
       type: 'object',
       description: 'Optional single non-blocking choice after final delivery. Never an approval or request for action.',
@@ -436,6 +437,7 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
   const input = parseRozRunInput(run.input);
   const entry = availableTools(run,input).find(tool=>tool.name===name);
   if (!entry) throw new Error('Unknown task tool.');
+  if (name !== 'deliver_result' && Object.hasOwn(args, 'nextSteps')) throw new Error('nextSteps is only valid for deliver_result.');
   const threadId = run.task ? rozDb.getTask(owner,run.task)?.originThreadId : rozDb.bindingThread(owner,run.rozSessionId);
   if (!run.task && threadId) {
     const schema = entry.inputSchema;
@@ -517,7 +519,12 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
     });
   }
   if (name === 'reply_to_task') {
+    const shortcut = !input.task && input.deliveryReply;
+    if (shortcut && (args.approve === true || Object.hasOwn(args, 'questionId'))) {
+      throw new Error('A delivery shortcut cannot approve or answer a question. Ask the user to respond to the current question.');
+    }
     const quotes = referencedEvents(owner, input.request);
+    if (shortcut && !quotes.length) throw new Error('The original delivery is no longer available.');
     if (quotes.length) {
       const taskQuotes = quotes.filter(q => q.taskId === id);
       const questions = taskQuotes.filter(q => q.kind === 'question');
@@ -527,7 +534,7 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
     // A newly assigned task can only receive a follow-up from a later user message.
     if (rozDb.isTaskCreatedByRun(owner, id, run.id))
       throw new Error('This task was just accepted. Wait for a new user reply.');
-    return rozService.replyCommand(owner, id, args, run.id + ':reply:' + id);
+    return rozService.replyCommand(owner, id, args, run.id + ':reply:' + id, shortcut);
   }
   throw new Error('Unknown tool.');
 }

@@ -491,7 +491,8 @@ export type RozChoiceDraft = { selected: string[]; text: string };
 export type ChatAssistantReply = {
   message: ChatMessage;
   busy: boolean;
-  sendText: (text: string, hostReference?: ChatMessage['hostReference']) => Promise<'sent' | 'draft' | 'failed'>;
+  sendText: (text: string, hostReference?: ChatMessage['hostReference'],
+    dispatch?: (send: () => unknown, onAccepted: () => void) => Promise<void>) => Promise<'sent' | 'draft' | 'failed'>;
 };
 
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */
@@ -550,6 +551,10 @@ export type ChatHostExtension = {
     helpers: {
       onFileOpen?: (filePath: string) => void;
       quoteIntoComposer: (transform: (current: string) => string) => void;
+      /** Independent of the last assistant message. The host can await a receipt before echoing. */
+      sendText?: ChatAssistantReply['sendText'];
+      busy?: boolean;
+      reloadHistory?: () => void;
     },
   ) => ReactNode;
   /** Replace the draft's host reference when quoting a body with a data-quote-prefix. */

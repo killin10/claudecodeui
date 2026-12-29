@@ -11,6 +11,17 @@ import type { NormalizedMessage } from '@/shared/types.js';
 import { backgroundReportInstructions } from '../roz-report.js';
 import { rozOutputText } from '../roz-results.js';
 
+test('next steps are optional, bounded plain text, never hidden instructions', async () => {
+  const { parseRozNextSteps: parse } = await import('../../../../shared/roz.js');
+  assert.deepEqual(parse([]), []);
+  assert.deepEqual(parse([' 继续 ']), ['继续']);
+  assert.deepEqual(parse(['🌊'.repeat(40), 'B', 'C']), ['🌊'.repeat(40), 'B', 'C']);
+  for (const bad of [null, {}, 'A', ['A','B','C','D'], ['A', ' A '], [''], ['   '], ['x'.repeat(40) + ' '],
+    ['🌊'.repeat(41)], ['中'.repeat(1500)], ['\nA'], ['A\t'], ['a\u2028'], ['\u202eB'], ['<tag>'], ['a|b'],
+    ['https://example.com'], ['www.example.com'], ['javascript:x'], ['data:x'], ['[A]'], ['`cmd`'],
+    [' /deploy'], ['!cmd'], ['$x'], [{ approve: true }], [['secret']]]) assert.equal(parse(bad), undefined);
+});
+
 test('output uses the final snapshot of each native assistant part', () => {
   const part = (id: string, content: string) =>
     ({ id, content, role: 'assistant', kind: 'text' }) as NormalizedMessage;

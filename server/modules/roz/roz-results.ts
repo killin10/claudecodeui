@@ -6,7 +6,7 @@ import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { isAssistantReply, redactSessionText, type RozExecution, type RozRun, type RozStatus, type NormalizedMessage } from '@/shared/index.js';
 
-import { parseRozChoices, type RozChoices } from '../../../shared/roz.js';
+import { parseRozNextSteps, parseRozChoices, type RozChoices } from '../../../shared/roz.js';
 
 import { outputFileView } from './roz-paths.js';
 import { recordTaskActivity, recordTaskEvent } from './roz-events.js';
@@ -70,6 +70,7 @@ type ReportPayload = {
   question?: unknown;
   purpose?: unknown;
   choices?: unknown;
+  nextSteps?: unknown;
   artifacts?: unknown;
   files?: unknown;
 };
@@ -81,6 +82,7 @@ type ValidatedReport = {
   question: string;
   purpose: 'clarify' | 'draft';
   choices?: RozChoices;
+  nextSteps?: string[];
   artifacts: Array<{ title: string; body: string }>;
   files: Array<{ path: string; change: 'created' | 'modified' }> | null;
 };
@@ -104,6 +106,10 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
   const purpose = result.purpose === undefined
     ? (result.outcome === 'completed' && gated ? 'draft' : 'clarify') : result.purpose;
   const choices = parseRozChoices(result.choices);
+  const nextSteps = parseRozNextSteps(result.nextSteps);
+  if (result.nextSteps !== undefined && (result.outcome !== 'completed' || !nextSteps)) {
+    throw new Error('Invalid nextSteps: provide up to three unique, plain, single-line replies of at most 40 characters or omit the field.');
+  }
   if ((purpose !== 'draft' && purpose !== 'clarify') ||
       (result.outcome !== 'waiting' && (result.choices !== undefined || result.purpose !== undefined)) ||
       (result.choices !== undefined && !choices) ||
@@ -130,7 +136,7 @@ function validateReport(origin: RozRun, result: ReportPayload): ValidatedReport 
       files.push({ path: location, change: file.change });
     }
   }
-  return { status: waiting ? 'waiting' : 'completed', summary, digest, question, purpose, choices, artifacts, files };
+  return { status: waiting ? 'waiting' : 'completed', summary, digest, question, purpose, choices, nextSteps, artifacts, files };
 }
 
 function persistArtifacts(origin: RozRun, reportId: string, eventId: number, artifacts: ValidatedReport['artifacts']) {
@@ -231,6 +237,7 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
   // and must still be able to request review after it takes over.
   rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest, !queued || Boolean(question));
 
+  const finalDelivery = result.outcome === 'completed' && next === 'completed' && !question && !queued && !paused;
   let eventId: number;
   if (queued && !question) {
     rozDb.cancelPendingInteractions(origin.task);
@@ -239,7 +246,9 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
     const summaryMessageId = rozDb.insertMessage(origin.owner, origin.task, 'assistant', summary);
     const body = !question || summary.includes(question) ? summary
       : question.includes(summary) ? question : summary + '\n\n' + question;
-    eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', body, reportId, Date.now(), question || summary);
+    const steps = finalDelivery && !current.questionId && origin.role === 'executor' && validated.nextSteps?.length
+      ? JSON.stringify({ version: 1, revision: current.revision + 1, items: validated.nextSteps }) : undefined;
+    eventId = recordTaskEvent(origin, question ? 'question' : 'delivery', body, reportId, Date.now(), question || summary, steps);
     if (files !== null) rozDb.markMessageFilesReported(eventId);
     rozDb.cancelPendingInteractions(origin.task);
     if (question) {
@@ -269,8 +278,7 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
     }
   }
   if (next === 'completed') reconcileDependentTasks(origin.owner, origin.task);
-  const eligible = result.decision !== undefined && result.outcome === 'completed' &&
-    next === 'completed' && !question && !queued && !paused;
+  const eligible = result.decision !== undefined && finalDelivery;
   return {
     eventId, status: next,
     ...(eligible && { followupEffect: followups.capture(origin, current, eventId, result.decision) }),

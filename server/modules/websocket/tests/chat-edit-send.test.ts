@@ -295,6 +295,13 @@ test('a refused send never rewinds the conversation', async () => {
       await settle();
       assert.equal(runs.length, 1);
 
+      const options = { receipt: 'f'.repeat(32), rozDeliveryReplyId: 42 };
+      socket.emit('message', JSON.stringify({ type: 'chat.send', sessionId: SESSION_ID, content: 'Continue', options }));
+      await settle();
+      assert.equal(socket.frames.at(-1)?.code, 'RUN_IN_PROGRESS');
+      assert.equal(socket.frames.at(-1)?.receipt, options.receipt);
+      assert.equal(socket.frames.at(-1)?.rozDeliveryReplyId, 42);
+
       socket.emit('message', JSON.stringify({
         type: 'chat.edit-send',
         sessionId: SESSION_ID,

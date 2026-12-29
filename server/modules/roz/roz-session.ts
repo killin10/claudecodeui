@@ -13,7 +13,7 @@ import { settle } from './roz-results.js';
 import { rozThreads } from './roz-threads.service.js';
 import { requireReadyWorktree } from './roz-worktree.js';
 import { RozError, rozStrings } from './roz-i18n.js';
-import { mainTaskContext, quotedMessage } from './roz-events.js';
+import { mainTaskContext, matchesDeliveryReply, quotedMessage } from './roz-events.js';
 import { extractRunUsage, type RozRunUsage } from './roz-run-usage.js';
 import { wakeRozWorker } from './roz-wake.js';
 import { isTaskRunInput, parseRozRunInput, rozService, runCommittedTransaction, serializeRozRunInput } from './roz.service.js';
@@ -245,15 +245,11 @@ export function resumeRozRun(session: string, instruction: string, hasNativeHist
   wakeRozWorker();
 }
 
-/** Records a native chat turn under its owner's Roz session and scopes MCP access to its running submission. */
-export async function runRozChat(
-  sessionId: string,
-  owner: number,
-  content: string,
-  writer: ProviderRuntimeWriter,
-  run: (writer: ProviderRuntimeWriter, execution: RozExecution) => Promise<unknown>,
-  reply?: unknown,
-) {
+type DeliveryReceipt = { rozDeliveryReplyId: number; receipt: string };
+
+class ExpiredReply extends Error {}
+
+async function prepareRozChat(sessionId: string, owner: number, content: string, reply?: unknown, delivery?: DeliveryReceipt) {
   const submitted = dispatchIdentity.getStore();
   const existing = submitted ? sessionControlDb.get(submitted, owner) : null;
   if (submitted && (existing?.sessionId !== sessionId || existing.state !== 'running')) {
@@ -263,7 +259,7 @@ export async function runRozChat(
     const snapshot = rozDb.getActiveRunExecutionSnapshot(sessionId, submitted, owner);
     if (snapshot) {
       rozDb.checkDispatch(owner,sessionId,submitted);
-      return run(writer, snapshot);
+      return { snapshot };
     }
   }
   const rozSession = rozDb.findMainRozSessionByRuntimeId(sessionId, owner);
@@ -298,6 +294,13 @@ export async function runRozChat(
   };
   const runId = randomUUID();
   const eventId = runCommittedTransaction(() => {
+    if (delivery) {
+      const binding = rozDb.findLatestRozSession(owner, '', 'executor', threadId);
+      if (reply !== undefined || binding?.id !== rozSession.id || !binding.isCurrent || binding.legacyTools ||
+          !matchesDeliveryReply(owner, threadId, delivery.rozDeliveryReplyId, content)) {
+        throw new ExpiredReply(rozStrings(owner).denied);
+      }
+    }
     if (threadId) {
       const binding = rozDb.findMainRozSessionByRuntimeId(sessionId,owner);
       if (!binding?.current || binding.id!==rozSession.id || sessionsDb.getSessionById(sessionId)?.isArchived!==0)
@@ -314,6 +317,7 @@ export async function runRozChat(
     const { instructions, profile, memory, memoryTopics, name } = rozService.settings(owner);
     const input = serializeRozRunInput({
       interactive: true,
+      ...(delivery && { deliveryReply: true }),
       rozName: rozService.displayName(owner, name),
       instructions,
       profile,
@@ -339,10 +343,45 @@ export async function runRozChat(
       permissionMode: selection.permissionMode,
     });
     return revision;
+  }, Boolean(delivery));
+  return { eventId, existing, row, selection, runId };
+}
+
+/** Runtime interceptor: only failures before commit reject a shortcut, never a later model error. */
+export async function runRozChat(
+  sessionId: string,
+  owner: number,
+  content: string,
+  writer: ProviderRuntimeWriter,
+  run: (writer: ProviderRuntimeWriter, execution: RozExecution) => Promise<unknown>,
+  reply?: unknown,
+  raw?: { rozDeliveryReplyId: unknown; receipt: unknown },
+) {
+  let delivery: DeliveryReceipt | undefined;
+  if (raw) {
+    const { rozDeliveryReplyId, receipt } = raw;
+    if (typeof rozDeliveryReplyId !== 'number' || !Number.isSafeInteger(rozDeliveryReplyId) || rozDeliveryReplyId <= 0 ||
+        typeof receipt !== 'string' || !/^[a-f0-9]{32}$/.test(receipt)) throw new RozError('denied');
+    delivery = { rozDeliveryReplyId, receipt };
+  }
+  const prepared = await prepareRozChat(sessionId, owner, content, reply, delivery).catch(error => {
+    if (delivery) {
+      try {
+        broadcastToConnectedClients(JSON.stringify({
+          kind: 'roz_delivery_reply_rejected', sessionId, ...delivery,
+          reason: error instanceof ExpiredReply ? 'expired' : 'failed',
+        }), owner);
+      } catch {
+        console.warn('Roz rejection notification unavailable');
+      }
+    }
+    throw error;
   });
+  if (prepared.snapshot) return run(writer, prepared.snapshot);
+  const { eventId, existing, row, selection, runId } = prepared;
   // Every accepted user turn retires the previous question. Never broadcast reply text.
   try {
-    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_message_reply_accepted', sessionId, eventId, quoted: reply !== undefined }), owner);
+    broadcastToConnectedClients(JSON.stringify({ kind: 'roz_message_reply_accepted', sessionId, eventId, quoted: reply !== undefined || !!delivery, ...delivery }), owner);
   } catch {
     console.warn('Roz reply notification unavailable');
   }

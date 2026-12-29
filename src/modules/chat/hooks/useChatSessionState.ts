@@ -813,6 +813,7 @@ export function useChatSessionState({
   // Incremented by manual retry to re-trigger the history loading effect for the active session.
   const [reloadCount, setReloadCount] = useState(0);
   const reloadHistory = useCallback(() => {
+    setHistoryLoad(null);
     lastLoadedSessionKeyRef.current = null;
     setRetrySession(null);
     setReloadCount((count) => count + 1);
@@ -1434,6 +1435,7 @@ export function useChatSessionState({
     historySettled: Boolean(isActive && selectedSession && (
       (historyLoad?.id === selectedSession.id && !historyLoad.loading) || retrySession === selectedSession.id
     )),
+    reloadHistory,
     onRetryHistory: retrySession && retrySession === viewedSession ? reloadHistory : undefined,
     isLoadingMoreMessages,
     hasMoreMessages,

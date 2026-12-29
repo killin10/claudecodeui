@@ -9,6 +9,7 @@ import type { ChatAssistantReply, ChatExecutionOverride, ChatMessage } from '@/s
 
 type UseChatHostIntegrationParams = {
   sendHostText?: ChatAssistantReply['sendText'];
+  reloadHistory?: () => void;
   processing?: boolean;
   visibleMessages: ChatMessage[];
   timelineEvents?: ChatMessage[];
@@ -65,6 +66,7 @@ export function useChatHostExecution(): ChatExecutionOverride | undefined {
  */
 export function useChatHostIntegration({
   sendHostText,
+  reloadHistory,
   processing,
   visibleMessages,
   timelineEvents,
@@ -127,9 +129,26 @@ export function useChatHostIntegration({
   }, [onComposerTransformApplied, pendingComposerTransform, quoteIntoComposer]);
 
   const hostRenderTimelineEvent = hostExtension?.renderTimelineEvent;
+  const pendingEcho = useMemo(() => !!hostRenderTimelineEvent && chatMessages.some(row =>
+    row.type === 'user' && !row.hostEvent && !row.sideQuestion && String(row.id).startsWith('local_') &&
+    !String(row.id).startsWith('local_detached_') && !row.hostReference?.rozDeliveryReplyId),
+  [chatMessages, hostRenderTimelineEvent]);
+  const timelineBusy = !sendHostText || !!processing || !historySettled || !!historyFailed ||
+    isLoadingSessionMessages || isLoadingAllMessages || isLoadingMoreMessages || pendingEcho;
+  // A retained card cannot use a callback from an old binding or a superseded feed.
+  const sender = useMemo(() => !timelineBusy && ({ sendHostText, hostRenderTimelineEvent }),
+    [timelineBusy, sendHostText, hostRenderTimelineEvent]);
+  const currentSender = useRef<typeof sender | null>(null);
+  useLayoutEffect(() => {
+    currentSender.current = sender;
+    return () => { currentSender.current = null; };
+  }, [sender]);
   const renderHostTimelineEvent = useCallback((message: ChatMessage) => (
-    hostRenderTimelineEvent ? hostRenderTimelineEvent(message, { onFileOpen, quoteIntoComposer }) : null
-  ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer]);
+    hostRenderTimelineEvent ? hostRenderTimelineEvent(message, {
+      onFileOpen, quoteIntoComposer, busy: timelineBusy, reloadHistory,
+      sendText: sender ? async (...args) => currentSender.current === sender ? sender.sendHostText(...args) : 'failed' : undefined,
+    }) : null
+  ), [hostRenderTimelineEvent, onFileOpen, quoteIntoComposer, sender, timelineBusy, reloadHistory]);
 
   const request = hostExtension?.messageJump;
   const activeTimelineAnchorId = hostExtension?.activeTimelineAnchorId ?? null;

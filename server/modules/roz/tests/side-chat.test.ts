@@ -428,6 +428,34 @@ test('Side Chat reads unquoted Main and sibling deliveries without acquiring wri
   settle(chat.run, 'succeeded', 'checked');
 });
 
+test('a Side Chat delivery is not accepted in Main and cannot authorize answers or approval', async () => {
+  const { thread, first, task, run } = await createSideTask();
+  assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+  const { eventId } = reportResult(run, 'done', {
+    outcome: 'completed', summary: 'ready', artifacts: [], nextSteps: ['Continue'],
+  });
+  settle(run, 'succeeded', '');
+  const message = `[${args.title}](/roz#roz-event-${eventId}) Continue`;
+  const meta = { rozDeliveryReplyId: eventId, receipt: 'b'.repeat(32) };
+  const writer = { userId: owner, send() {} };
+  binding(null, true);
+  await assert.rejects(runRozChat(attach(null).session, owner, message, writer, async () => {}, undefined, meta));
+  rozDb.insertMessage(owner, '', 'user', 'other thread');
+  assert.deepEqual(taskEvents(owner, eventId - 1, thread)[0].nextSteps, ['Continue']);
+  await runRozChat(first.session, owner, message, writer, async () => {
+    const directory = rozDb.getRozSessionForEnsure(owner, first.id)!.directory;
+    const token = resolveActiveRozContext(directory, first.session)!.capability;
+    const reply = { taskId: task.id, revision: rozService.task(owner, task.id).revision, body: 'Continue' };
+    for (const extra of [{ approve: true }, { questionId: '' }, { questionId: 'another' }]) {
+      assert.ok((await callTool(token, 'reply_to_task', { ...reply, ...extra })).isError);
+    }
+    assert.ok(!(await callTool(token, 'reply_to_task', { ...reply, review: { enabled: true } })).isError);
+  }, undefined, meta);
+  settle(rozDb.listEligibleRuns().find(r => r.session === first.session && r.state === 'active')!, 'succeeded', 'resumed');
+  assert.ok(rozService.task(owner, task.id).reviewPolicy?.enabled);
+  assert.equal(taskEvents(owner, eventId - 1, thread)[0].nextSteps, undefined);
+});
+
 test('Side Chat can resume a completed task from the delivered revision without a pending question', async () => {
   const { thread, first, task, run } = await createSideTask();
   assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
@@ -525,12 +553,13 @@ test('task origin, 100-event REST pages, oldest-first snapshots, no-run events a
   settle(runs[0], 'failed', 'failed');
   assert.ok(claim(2));
   for (const run of runs.slice(1)) {
-    reportResult(run, 'result', { outcome: 'completed', summary: 'side delivery', artifacts: [] });
+    reportResult(run, 'result', { outcome: 'completed', summary: 'side delivery', nextSteps: ['Continue'], artifacts: [] });
     settle(run, 'succeeded', '');
   }
   await assert.rejects(archive(a.id), conflict);
   const failed = rozService.task(owner, items[0].id);
   rozService.change(owner, failed.id, { action: 'stop', revision: failed.revision });
+  assert.deepEqual(taskEvents(owner, issue, a.id).find(e => e.kind === 'delivery')?.nextSteps, ['Continue']);
   const archived = await archive(a.id);
   assert.ok(archived.archivedAt);
   assert.equal(rozThreads.detail(owner, a.id).digest?.summary, 'side delivery');
@@ -548,6 +577,7 @@ test('task origin, 100-event REST pages, oldest-first snapshots, no-run events a
 
   // A Main handoff must select the exact completed Side Chat delivery.
   const delivery = taskEvents(owner, issue, a.id).find((e) => e.kind === 'delivery')!;
+  assert.equal(delivery.nextSteps, undefined);
   const main = rozService.ensureRozSession(owner, '', execution);
   const session = randomUUID();
   sessionsDb.createAppSession(session, execution.provider, rozDb.getRozSessionForEnsure(owner, main)!.directory);

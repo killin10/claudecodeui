@@ -37,6 +37,7 @@ import { RozTasksView } from '@/modules/roz/RozTasksView';
 import { useRozOverview } from '@/modules/roz/hooks/useRozOverview';
 import { useArchivedMainTurns } from '@/modules/roz/hooks/useArchivedMainTurns';
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
+import { useDeliveryReply } from '@/modules/roz/hooks/useDeliveryReply';
 import { useTaskEvents } from '@/modules/roz/hooks/useTaskEvents';
 import {
   ROZ_CONVERSATION_PATH,
@@ -120,10 +121,11 @@ function RozChatHostBridge({
   const hash = normalizeRozEventHash(locationHash || window.location.hash);
   const navigate = useNavigate();
   const { owner, acknowledge, cursors } = useMainPresence();
-  const { thread, threadId, obscured } = useThreads()!;
+  const { thread, threadId, obscured, busy: threadBusy } = useThreads()!;
   const cursor = cursors?.get(threadId ?? '');
-  const { events, loaded, through, refreshQuestions, syncing } = useTaskEvents(Boolean(execution), threadId, cursor?.latest);
   const history = useArchivedMainTurns(sessionId, threadId);
+  const { events, loaded, through, refreshQuestions, syncing } = useTaskEvents(Boolean(execution), threadId, cursor?.latest, history.accepted);
+  const { sendStep, sending, error: stepError, dismiss } = useDeliveryReply(sessionId, refreshQuestions, history.refreshHistory);
   const unreadThrough = cursor && cursor.read < cursor.latest && through === cursor.latest ? through : 0;
   const onBottom = useCallback(() => {
     if (unreadThrough && chatVisible && !obscured) acknowledge?.(threadId ?? '', unreadThrough);
@@ -196,7 +198,7 @@ function RozChatHostBridge({
     [navigate, search],
   );
   const renderTimelineEvent = useCallback<NonNullable<ChatHostExtension['renderTimelineEvent']>>(
-    (message, { onFileOpen, quoteIntoComposer }) => {
+    (message, { onFileOpen, quoteIntoComposer, sendText, busy, reloadHistory }) => {
       const event = message.hostEvent?.data as RozTaskEvent | undefined;
       if (!event) return null;
       if (event.kind === 'system') return (
@@ -206,8 +208,17 @@ function RozChatHostBridge({
           <NavLink data-quote-ignore="true" className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
         </div>
       );
+      const actionable = event.nextSteps?.length && latestByTask.get(event.task) === event.id &&
+        event.id > history.accepted && !thread?.archivedAt && !!execution;
+      const stepBusy = busy || threadBusy || !sendText || !chatVisible || obscured || syncing || !loaded || loading || failed ||
+        !!sending || !!quote || !!pendingComposerTransform || (cursor && through !== cursor.latest);
       return (
         <RozTaskEventCard
+          onNextStep={actionable ? text => {
+            if (!stepBusy && sendText && event.nextSteps?.includes(text)) void sendStep(event, text, sendText, reloadHistory);
+          } : undefined}
+          stepBusy={stepBusy}
+          sendingStep={sending === event.id}
           chatVisible={chatVisible}
           event={event}
           onRefresh={refreshQuestions}
@@ -220,7 +231,8 @@ function RozChatHostBridge({
         />
       );
     },
-    [chatVisible, latestByTask, refreshQuestions, syncing, t],
+    [chatVisible, latestByTask, refreshQuestions, syncing, t, history.accepted, thread?.archivedAt, execution,
+      obscured, threadBusy, loaded, loading, failed, sending, quote, pendingComposerTransform, cursor, through, sendStep],
   );
   const effectiveExecution = useMemo<ChatExecutionOverride | undefined>(
     () => (execution ? { ...execution, displayTitle: displayName } : undefined),
@@ -308,6 +320,12 @@ function RozChatHostBridge({
   return (
     <ChatHostExtensionContext.Provider value={extension}>
       {children}
+      {chatVisible && stepError && (
+        <div role="alert" className="absolute inset-x-3 top-3 z-30 mx-auto flex w-fit max-w-[95%] items-center gap-2 rounded-lg border border-border bg-card p-3 text-sm text-foreground shadow">
+          {t(stepError)}
+          <button type="button" aria-label={t('common:buttons.close')} onClick={dismiss}><X size={16} /></button>
+        </div>
+      )}
       {progress !== null && createPortal(
         <div className="fixed end-3 top-[calc(4rem+env(safe-area-inset-top))] z-[101] flex max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-xl border border-border bg-card px-3 py-1 text-sm text-foreground shadow-lg">
           <span role="status" className="min-w-0 tabular-nums">
@@ -674,7 +692,7 @@ export function RozPage({
         </div>
       )}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
-      <div className="min-h-0 min-w-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1">
         {thread && archived ? <ArchivedThread key={thread.id} thread={thread} author={overview.displayName} /> : sessionState ? (
           <>
             {ready && sessionState.error && (

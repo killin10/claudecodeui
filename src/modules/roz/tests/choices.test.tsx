@@ -60,6 +60,28 @@ it('bounds plain answer data and rejects duplicates, extra capabilities and cont
   expect(parseRozChoices({ ...choices, items: Array.from({ length: 7 }, (_, i) => ({ id: String(i), label: String(i) })) })).toBeUndefined();
 });
 
+it('only writable deliveries show equal plain next steps outside the quote and form', () => {
+  const onNextStep = vi.fn();
+  const delivery = { ...event, kind: 'delivery' as const, form: undefined, nextSteps: ['Continue', 'Compare'] };
+  const card = (row: RozTaskEvent, send?: typeof onNextStep) => <MemoryRouter>
+    <RozTaskEventCard event={row} onNextStep={send} onReply={vi.fn()} />
+  </MemoryRouter>;
+  const { container, rerender } = render(card(delivery, onNextStep));
+  const button = screen.getByRole('button', { name: 'Quote and send: Continue' });
+  expect(button.closest('[data-quote-ignore]')).toBeTruthy();
+  expect(button.className).toBe(screen.getByText('Compare').className);
+  expect(container.querySelector('textarea,input,form')).toBeNull();
+  expect(button.compareDocumentPosition(container.querySelector('.roz-card-controls')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(button);
+  expect(onNextStep).toHaveBeenCalledWith('Continue');
+  for (const row of [{ ...delivery, nextSteps: [] }, { ...delivery, deleted: 1 }, { ...event, nextSteps: ['Continue'] }]) {
+    rerender(card(row, onNextStep));
+    expect(screen.queryByText('Next steps (optional)')).toBeNull();
+  }
+  rerender(card(delivery));
+  expect(screen.queryByText('Continue')).toBeNull();
+});
+
 it('requires a separate submit for task radio choices, then retries the same approval with its note', async () => {
   const command = vi.spyOn(api.roz, 'taskCommand').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(Response.json({}));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RozTaskEventCard event={event} /></MemoryRouter>);

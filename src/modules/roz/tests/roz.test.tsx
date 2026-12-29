@@ -624,7 +624,7 @@ describe('roz UI', () => {
   it('formats and replaces new and legacy Roz event reply prefixes safely', () => {
     assert.equal(
       formatRozTaskReplyPrefix(42, 'Deploy [v2]\ncheck'),
-      '[Deploy [v2］ check](/roz#roz-event-42) ',
+      '[Deploy \\[v2\\] check](/roz#roz-event-42) ',
     );
     for (const link of ['/roz#roz-event-1', '/assistant#assistant-event-1', '/roz/tasks/t1', '/assistant/tasks/t1']) {
       assert.equal(replaceRozTaskReplyPrefix(`[Old](${link}) follow up`, 9, 'New'), '[New](/roz#roz-event-9) follow up');

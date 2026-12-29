@@ -3,7 +3,7 @@ import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifica
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
 
-import { parseRozChoices, rozChoiceSuffix, rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
+import { rozDeliveryReplyPrefix, parseRozNextSteps, parseRozChoices, rozChoiceSuffix, rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
 
 import { rozThreads } from './roz-threads.service.js';
 import { followups } from './roz-followups.service.js';
@@ -43,9 +43,10 @@ export function recordTaskEvent(
   reportKey: string | null = null,
   now = Date.now(),
   preview = body,
+  nextStepsJson?: string,
 ) {
   if (kind === 'progress') recordTaskActivity(run, body, now);
-  const eventId = rozDb.insertTaskEventMessage(run, kind, body, now, reportKey);
+  const eventId = rozDb.insertTaskEventMessage(run, kind, body, now, reportKey, nextStepsJson);
   const { owner, task: taskId, provider } = run;
   const threadId = rozDb.eventThread(owner,eventId);
   afterCommit(() => {
@@ -107,6 +108,15 @@ function questionForm(json: string | null, questionId: string, revision: number,
   }
 }
 
+function deliverySteps(json: string, revision: number) {
+  try {
+    const value = JSON.parse(json);
+    if (value?.version === 1 && value.revision === revision) return parseRozNextSteps(value.items);
+  } catch {
+    // Unreadable optional metadata must never hide the original delivery.
+  }
+}
+
 /** The native chat fetches events in id order and can catch up after a disconnect. Used by `roz.routes.ts`. */
 export function taskEvents(owner: number, after: number, threadId: string | null = null, through?: number): RozTaskEvent[] {
   const archived = threadId && rozDb.thread(owner,threadId).archivedAt;
@@ -135,11 +145,13 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     list.push(outputFileView(file));
     filesByEntry.set(file.timelineEntryId, list);
   }
-  return rows.map(({ interactionStatus, formJson, revision, sourceRevision, gated, ...row }) => {
+  return rows.map(({ interactionStatus, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+    const nextSteps = !archived && nextStepsJson ? deliverySteps(nextStepsJson, revision) : undefined;
     const form = !archived && row.kind === 'question' && questionForm(formJson, row.run, revision, sourceRevision, gated);
     return {
       ...row,
       ...(form && { form }),
+      ...(nextSteps?.length && { nextSteps }),
       ...((interactionStatus === 'answered' || interactionStatus === 'approved') && { answered: true }),
       artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
       files: filesByEntry.get(row.id) ?? [],
@@ -312,6 +324,16 @@ function* referenceLinks(request: string) {
       else if (part[0] === ']' && labels.pop() && prefix) yield { eventId, taskId };
     }
   }
+}
+
+/** The chat transaction checks the original card before inserting the user row that retires it. */
+export function matchesDeliveryReply(owner: number, thread: string | null, id: number, content: string) {
+  const [event] = taskEvents(owner, id - 1, thread, id);
+  if (!event?.nextSteps || event.id !== id) return false;
+  const prefix = rozDeliveryReplyPrefix(id, event.title);
+  if (!event.nextSteps.some(item => content === prefix + item)) return false;
+  const links = [...referenceLinks(content)];
+  return links.length === 1 && links[0].eventId === String(id);
 }
 
 /** Roz main runs and MCP guards resolve links from the user request, never from supplied labels or cached context. */

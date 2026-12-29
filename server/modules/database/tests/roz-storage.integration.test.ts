@@ -62,6 +62,19 @@ async function withLegacyStore(run: (root: string) => Promise<void>) {
   }
 }
 
+test('next steps migrate once and leave historical entries unchanged', async () => {
+  await withLegacyStore(async () => {
+    await initializeDatabase();
+    const db = getConnection();
+    db.exec('ALTER TABLE roz_timeline_entries DROP COLUMN next_steps_json');
+    await initializeDatabase();
+    await initializeDatabase();
+    assert.deepEqual(db.prepare("SELECT type, dflt_value FROM pragma_table_info('roz_timeline_entries') WHERE name='next_steps_json'").all(),
+      [{ type: 'TEXT', dflt_value: null }]);
+    assert.equal(db.prepare('SELECT count(next_steps_json) FROM roz_timeline_entries').pluck().get(), 0);
+  });
+});
+
 test('run summary column migrates once without filling historical rows', async () => {
   await withLegacyStore(async () => {
     await initializeDatabase();

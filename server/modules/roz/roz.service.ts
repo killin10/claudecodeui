@@ -88,6 +88,8 @@ export type RozMainRunInput = RozRunInputBase & {
   task?: undefined;
   rozName?: string;
   interactive?: true;
+  /** Persisted across restart, scoped to this turn only. Never authorizes an answer or approval. */
+  deliveryReply?: true;
   workingMemory?: Array<{ id: number; title: string; point: string }>;
   taskUpdates?: ReturnType<typeof taskContext>;
   quotedMessage?: ReturnType<typeof quotedMessage>;
@@ -1178,16 +1180,16 @@ export const rozService = {
       return current;
     });
   },
-  async replyCommand(owner: number, id: string, input: Record<string, unknown>, key: string) {
+  async replyCommand(owner: number, id: string, input: Record<string, unknown>, key: string, deliveryReply = false) {
     const receipt = command(owner, key, input, () => {
-      rozService.reply(owner, id, input, key);
+      rozService.reply(owner, id, input, key, deliveryReply);
       const { title, status } = task(owner, id);
       return { taskId: id, accepted: true, title, status, effective: 'next_run' as 'next_run' | 'steered' };
     });
     const pending = steeringReplies.get(key);
     return pending && await pending ? { ...receipt, effective: 'steered' as const } : receipt;
   },
-  reply(owner: number, id: string, input: Record<string, unknown>, commandKey?: string) {
+  reply(owner: number, id: string, input: Record<string, unknown>, commandKey?: string, deliveryReply = false) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
       guardScope(input,item.originThreadId);
@@ -1224,6 +1226,13 @@ export const rozService = {
         invalid('questionIdRequired', 409);
       const draft = item.approval === 1 && Boolean(input.questionId) && !beforeFirst && rozDb.isDraftQuestion(id, item.questionId);
       const delivered = item.approval === 1 && item.status === 'completed' && rozDb.latestRunDelivered(id);
+      if (deliveryReply) {
+        if (input.approve === true || Object.hasOwn(input, 'questionId') || item.questionId ||
+            (item.approval === 1 && !delivered)) {
+          throw new Error('Ask the user to respond to the current question or draft directly. A shortcut cannot release a gate.');
+        }
+        if (item.reviewPolicy?.enabled && !policy?.enabled) invalid('actionUnavailable', 409);
+      }
       if (input.approve === true && (!draft || input.requiresApproval === true)) invalid('noDraft', 409);
       if (input.requiresApproval === false && item.approval && !delivered && input.approve !== true)
         invalid('reviewDraft', 409);

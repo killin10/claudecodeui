@@ -9,6 +9,7 @@ import { ChatHostExtensionContext, ChatInterface } from '@/modules/chat';
 import { RozPage } from '@/modules/roz/RozPage';
 import { useRozSession } from '@/modules/roz/hooks/useRozSession';
 import { api } from '@/shared/api';
+import { resetChatDrafts } from '@/shared/chatDrafts';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import { SessionProtectionProvider, useSessionProtectionActions } from '@/shared/context/SessionProtectionContext';
 
@@ -82,6 +83,7 @@ function Workspace({ mobile }: { mobile: boolean }) {
 const originalScroll = Element.prototype.scrollIntoView;
 const centers: string[] = [];
 beforeEach(() => {
+  resetChatDrafts();
   localStorage.clear();
   centers.length = 0;
   send.mockClear();
@@ -308,6 +310,139 @@ it('keeps a composer draft intact and closes the choices when an ordinary reply 
   await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.send', content: 'typed instead' })));
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 81 } })));
   await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
+});
+
+async function mountSteps() {
+  const rows = [40, 41].map(id => ({
+    ...events[1], id, task: 'job' + id, kind: 'delivery', time: start + id * 1000,
+    title: 'Task ' + id, body: 'Delivery ' + id, nextSteps: ['Continue ' + id],
+  }));
+  vi.mocked(api.roz.events).mockImplementation(async (after, options) =>
+    Response.json(!after ? [...events, ...rows] : rows.filter(row => row.id === options?.through)));
+  await mount();
+  const button = await screen.findByRole('button', { name: 'Quote and send: Continue 40' }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  const echo = () => [...document.querySelectorAll('.chat-message.user')].filter(el => el.textContent?.includes('Continue 40'));
+  const frame = () => send.mock.calls.filter(([m]) => m.type === 'chat.send');
+  const emit = (kind: string, extra = {}) => act(async () => {
+    [...listeners].forEach(fn => fn({ kind, ...{ sessionId: 'main', ...extra } }));
+  });
+  return { rows, button, frame, echo, emit };
+}
+
+it('delivery buttons send one ordinary quote, wait for the exact receipt and retire all older suggestions', async () => {
+  const command = vi.spyOn(api.roz, 'taskCommand');
+  const { button, frame, echo, emit } = await mountSteps();
+  const input = document.querySelector<HTMLTextAreaElement>('.chat-composer-shell textarea')!;
+  fireEvent.change(input, { target: { value: 'draft' } });
+  fireEvent.click(button);
+  await screen.findByText('Send or clear your current draft first.');
+  expect(frame()).toHaveLength(0);
+  expect(input.value).toBe('draft');
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(frame()).toHaveLength(1));
+  const [{ options, content, sessionId }] = frame()[0];
+  expect(content).toBe('[Task 40](/roz#roz-event-40) Continue 40');
+  expect(sessionId).toBe('main');
+  expect(options.rozDeliveryReplyId).toBe(40);
+  expect(options.receipt).toMatch(/^[a-f0-9]{32}$/);
+  expect(options.rozMessageReply).toBeUndefined();
+  expect(echo()).toHaveLength(0);
+  const ack = { eventId: 51, receipt: options.receipt, rozDeliveryReplyId: 40 };
+  await emit('roz_message_reply_accepted', { ...ack, sessionId: 'other' });
+  await emit('roz_delivery_reply_rejected', { ...ack, rozDeliveryReplyId: 41 });
+  await emit('roz_message_reply_accepted', { ...ack, receipt: 'other-tab' });
+  expect(echo()).toHaveLength(0);
+  expect(screen.queryByText('Continue 41')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  await emit('roz_message_reply_accepted', ack);
+  await emit('roz_message_reply_accepted', ack);
+  expect(echo()).toHaveLength(1);
+  expect(screen.getByText('Delivery 40')).toBeTruthy();
+  expect(command).not.toHaveBeenCalled();
+  // Providers need not send any running status between acceptance and completion.
+  expect(screen.getAllByRole('button', { name: 'Stop' }).length).toBeGreaterThan(0);
+  await emit('complete', { success: true });
+  await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Stop' })).toHaveLength(0));
+});
+
+it('a completion in the same tick as delivery acceptance leaves the session idle', async () => {
+  const { button, frame, echo } = await mountSteps();
+  fireEvent.click(button);
+  await waitFor(() => expect(frame()).toHaveLength(1));
+  const { options } = frame()[0][0];
+  await act(async () => {
+    const accepted = { kind: 'roz_message_reply_accepted', sessionId: 'main', ...options, eventId: 51 };
+    const complete = { kind: 'complete', sessionId: 'main', success: true };
+    [...listeners].forEach(fn => fn(accepted));
+    [...listeners].forEach(fn => fn(complete));
+  });
+  expect(echo()).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it.each(['expired', 'busy', 'complete', 'write'])('delivery failure refreshes without a phantom user turn: %s', async mode => {
+  const { rows, button, frame, echo, emit } = await mountSteps();
+  if (mode === 'write') send.mockReturnValueOnce(false);
+  fireEvent.click(button);
+  await waitFor(() => expect(frame()).toHaveLength(1));
+  const { options } = frame()[0][0];
+  if (mode === 'expired') {
+    rows[0].nextSteps = [];
+    await emit('roz_delivery_reply_rejected', { ...options, reason: 'expired' });
+    await screen.findByText('This suggestion expired. Check the latest update.');
+  } else if (mode === 'busy') await emit('protocol_error', { ...options, code: 'RUN_IN_PROGRESS' });
+  else if (mode === 'complete') await emit('complete', { success: false });
+  await waitFor(() => expect(api.roz.events).toHaveBeenCalledWith(39, expect.objectContaining({ through: 40 })));
+  expect(echo()).toHaveLength(0);
+  expect(frame()).toHaveLength(1);
+  if (mode === 'expired') expect(screen.queryByText('Continue 40')).toBeNull();
+  else await waitFor(() => expect(button.disabled).toBe(false));
+});
+
+it('a lost receipt reloads history and never retries or echoes a late acceptance', async () => {
+  const { button, frame, echo, emit } = await mountSteps();
+  const pages = vi.mocked(api.providers.sessionMessages);
+  const before = pages.mock.calls.length;
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    await act(() => vi.advanceTimersByTimeAsync(10_001));
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitFor(() => expect(pages.mock.calls.length).toBeGreaterThan(before));
+  await emit('roz_message_reply_accepted', { ...frame()[0][0].options, eventId: 50 });
+  expect(echo()).toHaveLength(0);
+  expect(frame()).toHaveLength(1);
+  expect(screen.queryByText('Continue 40')).toBeNull();
+});
+
+it('a reconnect before confirmation resyncs without overwriting an edit or resending', async () => {
+  const { button, frame, echo, emit } = await mountSteps();
+  fireEvent.click(button);
+  await waitFor(() => expect(frame()).toHaveLength(1));
+  const input = document.querySelector<HTMLTextAreaElement>('.chat-composer-shell textarea')!;
+  fireEvent.change(input, { target: { value: 'new draft' } });
+  await emit('websocket_reconnected');
+  await screen.findByText('Delivery unconfirmed. Syncing this chat…');
+  expect(frame()).toHaveLength(1);
+  expect(echo()).toHaveLength(0);
+  expect(input.value).toBe('new draft');
+});
+
+it('a task-only invalidation refreshes the old delivery even without a newer event', async () => {
+  const { rows, emit } = await mountSteps();
+  rows[0].nextSteps = [];
+  await emit('roz_task_event', { taskId: 'job40', threadId: null });
+  await waitFor(() => expect(screen.queryByText('Continue 40')).toBeNull());
+  expect(screen.getByText('Continue 41')).toBeTruthy();
+  await emit('roz_message_reply_accepted', { eventId: 55, quoted: false });
+  expect(screen.queryByText('Continue 41')).toBeNull();
+  click('Recent');
+  expect(screen.queryByText('Continue 40')).toBeNull();
 });
 
 it('refreshes a pending card behind the event cursor after a text reply', async () => {

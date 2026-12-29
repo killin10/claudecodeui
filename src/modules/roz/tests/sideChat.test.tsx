@@ -37,6 +37,8 @@ function Probe() {
   return <>
     {host?.transcriptHeader}
     <output data-testid="draft">{host?.draftScope}|{host?.readingHistory?.key}</output>
+    <output data-testid="steps">{host?.timelineEvents?.flatMap(row =>
+      (row.hostEvent?.data as { nextSteps?: string[] })?.nextSteps ?? []).join('|')}</output>
     <output data-testid="feed">{host?.timelineEvents?.map(message => message.content).join('|')}</output>
     {host?.draftReference?.bar}
     {host?.messageAction?.({ type: 'assistant', timestamp: 3, content: host.draftScope + ' answer', id: 'answer' })}
@@ -341,6 +343,25 @@ it('starts blank without sending, and reflects an archive in a second tab', asyn
   expect(dialog.getByRole('button', { name: 'Archived' })).toBeTruthy();
 });
 
+it('retires Side Chat steps across pages only for this session and ignores a late replay', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, task: 'task' + i, run: 'r' + i,
+    kind: 'delivery', time: i, body: 'row' + i, nextSteps: i % 100 === 0 ? ['go' + i] : undefined }));
+  vi.mocked(api.roz.events).mockImplementation(async (after, options) =>
+    Response.json(rows.filter(row => row.id > (after ?? 0) && row.id <= (options?.through ?? 101)).slice(0, 100)));
+  mount(url);
+  const steps = () => screen.getByTestId('steps').textContent;
+  await waitFor(() => expect(steps()).toBe('go0|go100'));
+  const accept = (sessionId: string) => act(() => listeners.forEach(fn =>
+    fn({ kind: 'roz_message_reply_accepted', sessionId, eventId: 70 })));
+  accept('main');
+  expect(steps()).toBe('go0|go100');
+  accept('side');
+  expect(steps()).toBe('go100');
+  act(() => listeners.forEach(fn => fn({ kind: 'roz_task_event', threadId: id, taskId: 'task100' })));
+  await waitFor(() => expect(api.roz.events).toHaveBeenCalledWith(100, expect.objectContaining({ through: 101 })));
+  expect(steps()).toBe('go100');
+});
+
 it('drains and deduplicates a full event page without changing read or model state', async () => {
   const rows = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, kind: 'delivery', time: i, body: 'row' + i }));
   vi.mocked(api.roz.events).mockResolvedValueOnce(Response.json(rows))
@@ -403,7 +424,7 @@ it('reads all archive pages in order without binding and restores only on reques
     material: { title: 'Original', excerpt: 'Source excerpt', href: '/roz?message=39', artifacts: [] },
   };
   vi.mocked(api.roz.thread).mockImplementationOnce(async () => Response.json(old));
-  const delivery = { id: 8, task: 't', title: 'Work', kind: 'delivery', body: 'Last report', time: 8, artifacts: [] };
+  const delivery = { id: 8, task: 't', title: 'Work', kind: 'delivery', body: 'Last report', time: 8, artifacts: [], nextSteps: ['Do not send'] };
   vi.spyOn(api.roz, 'threadHistory').mockImplementation(async (_, before) => Response.json(before
     ? { before: null, entries: [{ ...delivery, id: 2, body: 'First report' }] }
     : { before: 6, entries: [{ id: 6, role: 'user', body: 'Please revise' }, delivery] }));
@@ -417,6 +438,7 @@ it('reads all archive pages in order without binding and restores only on reques
   expect(scroll?.textContent).toMatch(/Final summary.*Source excerpt.*First report.*Please revise.*Last report/);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('button', { name: /reply/i })).toBeNull();
+  expect(screen.queryByText('Do not send')).toBeNull();
   expect(api.roz.openSession).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
   await screen.findByLabelText('side');

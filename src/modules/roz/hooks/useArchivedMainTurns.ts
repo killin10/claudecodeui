@@ -70,8 +70,9 @@ export function useArchivedMainTurns(session: string, threadId?: string) {
 
   // Do not let a late archive read resurrect an already accepted question.
   const [accepted, setAccepted] = useState(0);
+  const refreshHistory = useCallback(() => setRequest({}), []);
   useRealtimePolling({
-    onRefresh: () => setRequest({}),
+    onRefresh: refreshHistory,
     disconnectedPollMs: 30_000,
     onEvent(event, refresh) {
       if (event.kind === 'roz_message_reply_accepted' && event.sessionId === session && typeof event.eventId === 'number') {
@@ -91,5 +92,5 @@ export function useArchivedMainTurns(session: string, threadId?: string) {
       setRequest({ before: failed ? request.before : archive.before ?? undefined, signal });
     }
   }, [archive.before, failed, loading, request.before]);
-  return { archive, failed, loading, loadOlder, accepted };
+  return { archive, failed, loading, loadOlder, accepted, refreshHistory };
 }

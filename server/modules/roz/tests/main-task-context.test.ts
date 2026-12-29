@@ -65,6 +65,41 @@ function fixture(sessionId: string) {
   return { owner, binding, cursor, snapshot, task, chat };
 }
 
+test('delivery clicks require the exact owner, unique anchor, current delivery and verbatim text', async () => {
+  const { rozDeliveryReplyPrefix } = await import('../../../../shared/roz.js');
+  const session = 'steps-main';
+  const { owner, task } = fixture(session);
+  const title = 'A [x](/roz#roz-event-7) `v` ![ok] \\';
+  const { run } = task(title);
+  const deliver = (key: string) => reportResult(run, key, {
+    outcome: 'completed', summary: key, nextSteps: ['Continue'], artifacts: [],
+  }).eventId;
+  const old = deliver('first');
+  const id = deliver('second');
+  const prefix = rozDeliveryReplyPrefix(id, title);
+  const submit = (event: number, content: string, sid = session, user = owner) =>
+    runRozChat(sid, user, content, { userId: user, send() {} }, async () => {}, undefined,
+      { rozDeliveryReplyId: event, receipt: 'a'.repeat(32) });
+  const foreign = fixture('steps-other');
+  await assert.rejects(submit(id, prefix + 'Continue', 'steps-other', foreign.owner));
+  await assert.rejects(submit(old, rozDeliveryReplyPrefix(old, title) + 'Continue'));
+  await assert.rejects(submit(id, prefix + prefix + 'Continue'));
+  await assert.rejects(submit(id, prefix + 'Continue '));
+  const accepted = await Promise.allSettled([submit(id, prefix + 'Continue'), submit(id, prefix + 'Continue')]);
+  assert.equal(accepted.filter(r => r.status === 'fulfilled').length, 1);
+  const active = rozDb.listEligibleRuns().find(row => row.session === session)!;
+  const input = parseRozRunInput(active.input);
+  assert.ok(!input.task && input.deliveryReply);
+  assert.deepEqual(input.quotedEvent, { taskId: run.task, kind: 'delivery', body: 'second', reference: run.id + ':second' });
+  assert.equal(input.quotedEvents, undefined);
+  const { resumeRozRun } = await import('../roz-session.js');
+  sessionControlDb.transition(active.submission, ['running', 'succeeded'], 'interrupted');
+  resumeRozRun(session, 'recover');
+  const recovered = JSON.parse(getConnection().prepare('SELECT input FROM roz_runs WHERE id=?').pluck().get(active.id) as string);
+  assert.equal(recovered.deliveryReply, true);
+  assert.equal(recovered.restartInstruction, 'recover');
+});
+
 test('cold Main starts with the latest sixteen events even when the legacy timeline is longer', () => {
   const { task, snapshot } = fixture('cold-main');
   const job = task('Legacy');

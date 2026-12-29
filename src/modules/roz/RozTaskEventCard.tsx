@@ -3,13 +3,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
 
+import { TextReplyButton } from '@/modules/roz/ChoiceForm';
+import { rozDeliveryReplyPrefix } from '@shared/roz';
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
 import { TaskQuestion } from '@/modules/roz/TaskQuestion';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import {
   normalizeRozEventHash,
   rozEventHash,
-  rozEventLink,
   rozSessionLink,
   rozTaskLink,
 } from '@/modules/roz/utils/rozNavigation';
@@ -60,8 +61,9 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
 
 /** Builds the markdown reference prefix inserted when replying to a Roz task event. Used by `RozPage`. */
 export function formatRozTaskReplyPrefix(id: number | string, title: string): string {
+  if (typeof id === 'number') return rozDeliveryReplyPrefix(id, title);
   const label = title.replace(/[\r\n]/g, ' ').replace(/\]/g, '］');
-  return `[${label}](${typeof id === 'number' ? rozEventLink(id) : rozTaskLink(id)}) `;
+  return `[${label}](${rozTaskLink(id)}) `;
 }
 
 /** Replaces any existing task event reply prefix at the start of composer text. Used by `RozPage`. */
@@ -229,6 +231,9 @@ type RozTaskEventCardProps = {
   collapsedByDefault?: boolean;
   onRefresh?: () => void;
   syncing?: boolean;
+  onNextStep?: (text: string) => void;
+  stepBusy?: boolean;
+  sendingStep?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
   onReply?: (id: number, title: string) => void;
@@ -245,6 +250,9 @@ export function RozTaskEventCard({
   collapsedByDefault = false,
   onRefresh,
   syncing,
+  onNextStep,
+  stepBusy,
+  sendingStep,
   onFileOpen,
   onReply,
 }: RozTaskEventCardProps) {
@@ -355,6 +363,21 @@ export function RozTaskEventCard({
       )}
       {event.files && event.files.length > 0 && (
         <DeliveredFiles key={'files:'+event.id} files={event.files} onFileOpen={onFileOpen} />
+      )}
+      {!event.deleted && event.kind === 'delivery' && !conversation?.thread?.archivedAt && onNextStep && !!event.nextSteps?.length && (
+        <div data-quote-ignore="true" className="not-prose min-w-0 space-y-2" aria-busy={sendingStep}>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+            <span className="font-medium">{t('roz:nextSteps')}</span>
+            <span role="status" className="text-muted-foreground">{t(sendingStep ? 'roz:stepSending' : 'roz:stepHint')}</span>
+          </div>
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {event.nextSteps.map(text => <TextReplyButton key={text} label={t('roz:stepSend', { text })}
+              disabled={stepBusy || syncing || !chatVisible} onClick={() => onNextStep(text)}
+              className="min-h-11 min-w-0 max-w-full whitespace-normal rounded-lg border border-border bg-background px-3 py-2 text-start text-sm text-foreground [overflow-wrap:anywhere] hover:bg-accent sm:min-h-9">
+              {text}
+            </TextReplyButton>)}
+          </div>
+        </div>
       )}
       {!event.deleted && event.kind === 'question' && !conversation?.thread?.archivedAt &&
         <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh} />}

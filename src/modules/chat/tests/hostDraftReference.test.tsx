@@ -83,6 +83,35 @@ function composer(loading = false, host = true) {
   return mounted;
 }
 
+test.each(['accept', 'reject', 'switch', 'echoed'])('inline receipt waits before echo: %s', async outcome => {
+  const { view, args, sendMessage } = mountComposer(false, false);
+  let release!: (ok: boolean) => void;
+  let copies = 0;
+  args.userMessageCount = () => copies;
+  view.rerender('one');
+  const pending = view.result.current.sendHostText('Continue', { receipt: 'private' }, (send, onAccepted) => {
+    send();
+    return new Promise<void>(resolve => {
+      release = ok => {
+        if (ok) onAccepted();
+        resolve();
+      };
+    });
+  });
+  await act(async () => {});
+  expect(sendMessage).toHaveBeenCalledOnce();
+  expect(args.addMessage).not.toHaveBeenCalled();
+  expect(args.onSessionProcessing).not.toHaveBeenCalled();
+  if (outcome === 'switch') view.rerender('two');
+  if (outcome === 'echoed') copies++;
+  await act(async () => { release(outcome !== 'reject'); await pending; });
+  expect(args.addMessage).toHaveBeenCalledTimes(outcome === 'accept' ? 1 : 0);
+  if (outcome === 'reject') expect(args.onSessionProcessing).not.toHaveBeenCalled();
+  else expect(args.onSessionProcessing).toHaveBeenCalledExactlyOnceWith('one', { statusText: null, canInterrupt: true });
+  expect(view.result.current.input).toBe('');
+  expect(readInputHistory('one')).toEqual([]);
+});
+
 test.each([true, false])('host metadata follows a plain draft without entering its text (busy: %s)', async busy => {
   const { args, sendMessage, compose, extension, submit, view } = composer(busy);
   const options = { rozMessageReply: { body: 'original', session: 'one' } };

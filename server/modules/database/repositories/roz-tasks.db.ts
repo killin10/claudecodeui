@@ -20,6 +20,7 @@ import { rozThreadsDb } from './roz-threads.db.js';
 type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'> & {
   interactionStatus: string | null;
   formJson: string | null;
+  nextStepsJson: string | null;
   revision: number;
   sourceRevision: number;
   gated: number;
@@ -1107,6 +1108,7 @@ export const rozTasksDb = {
     body: string,
     nowMs: number,
     reportKey: string | null = null,
+    nextStepsJson: string | null = null,
   ): number {
     const thread = rozThreadsDb.taskOrigin(run.owner,run.task);
     if (thread) rozThreadsDb.touchThread(run.owner,thread);
@@ -1114,8 +1116,8 @@ export const rozTasksDb = {
       .prepare(
         `INSERT INTO roz_timeline_entries (
            owner, stream_task_id, entry_kind, role, body, subject_task_id,
-           run_id, report_key, event_time, event_provider, event_model, thread_id
-         ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           run_id, report_key, event_time, event_provider, event_model, thread_id, next_steps_json
+         ) VALUES (?, NULL, 'task_event', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.owner,
@@ -1126,7 +1128,7 @@ export const rozTasksDb = {
         toNullableId(reportKey),
         nowMs,
         run.provider,
-        run.model, thread,
+        run.model, thread, nextStepsJson,
       );
     return Number(result.lastInsertRowid);
   },
@@ -1184,7 +1186,17 @@ export const rozTasksDb = {
            m.files_reported AS filesReported,
            m.role AS kind,
            i.prompt AS question,
-           i.status AS interactionStatus, CASE WHEN i.status='pending' THEN t.revision ELSE 0 END AS revision,
+           i.status AS interactionStatus,
+           CASE WHEN i.status='pending' OR m.next_steps_json IS NOT NULL THEN t.revision ELSE 0 END AS revision,
+           CASE WHEN m.next_steps_json IS NOT NULL AND m.role='delivery'
+             AND t.deletion=0 AND t.status='completed' AND t.origin_thread_id IS m.thread_id
+             AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries newer
+               WHERE newer.owner=m.owner AND newer.subject_task_id=t.id
+                 AND newer.entry_kind='task_event' AND newer.id>m.id)
+             AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries msg
+               WHERE msg.owner=m.owner AND msg.thread_id IS m.thread_id AND msg.stream_task_id IS NULL
+                 AND msg.entry_kind='message' AND msg.role='user' AND msg.id>m.id)
+             THEN m.next_steps_json END AS nextStepsJson,
            r.revision AS sourceRevision,
            CASE WHEN i.status='pending' AND t.deletion=0 AND t.status='waiting'
              AND i.task_id=t.id AND i.timeline_entry_id=m.id AND i.run_id=r.id AND i.kind='question'

@@ -275,6 +275,8 @@ export function useChatRealtimeHandlers({
         }
 
         case 'protocol_error': {
+          // The delivery bridge owns the correlated busy refusal. The other run remains active.
+          if (msg.code === 'RUN_IN_PROGRESS' && msg.rozDeliveryReplyId && msg.receipt) return;
           // A message sent into a turn that had already ended. The run is not
           // failing — it finished — so nothing is shown or idled here; the
           // composer sends the message as the next turn instead.

@@ -1813,6 +1813,50 @@ test('review escalation clips a single sanitized line before it reaches the task
   assert.ok(question.length <= 240);
 });
 
+test('only deliver_result exposes optional plain next steps and a completed draft gate expires', async () => {
+  const id = create({ enabled: false });
+  const run = start(id);
+  const result = await rpc(run.token, { id: 1, method: 'tools/list' });
+  const tools = result.payload!.result!.tools as Array<{
+    name: string; inputSchema: { required: string[]; additionalProperties: boolean; properties: Record<string, unknown> };
+  }>;
+  assert.deepEqual(tools.filter(tool => tool.inputSchema.properties.nextSteps).map(tool => tool.name), ['deliver_result']);
+  const { inputSchema } = tools.find(tool => tool.name === 'deliver_result')!;
+  assert.equal(inputSchema.additionalProperties, false);
+  assert.deepEqual(inputSchema.required, ['eventKey', 'summary']);
+  assert.deepEqual(inputSchema.properties.nextSteps, {
+    type: 'array', maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 40 },
+  });
+  await call(run, 'notify_user', { message: 'wrong', nextSteps: [] }, true);
+  await call(run, 'ask_user', { question: 'wrong?', nextSteps: ['no'] }, true);
+  await call(run, 'deliver_result', { nextSteps: [] });
+  finish(run);
+  assert.equal(rozDb.listRawTaskEvents(1, 0)[0].nextStepsJson, null);
+  // A pre-upgrade delivered stage can still have its historical gate bit.
+  db.prepare('UPDATE roz_tasks SET approval=1 WHERE id=?').run(id);
+  rozService.reply(1, id, { revision: task(id).revision, body: 'implement', requiresApproval: false }, undefined, true);
+  assert.equal(task(id).approval, 0);
+});
+
+test('delivery shortcut may revise review but never waive a gate, answer or disable review', async () => {
+  const id = create();
+  const reply = (extra = {}) => rozService.reply(1, id, { revision: task(id).revision, body: 'Work', ...extra }, undefined, true);
+  for (const extra of [{ review: { enabled: false } }, { questionId: '' }, { approve: true }]) {
+    assert.throws(() => reply(extra));
+  }
+  reply({ review: { enabled: true, focus: 'implementation', maxRounds: 3 }, requiresApproval: true });
+  assert.equal(task(id).reviewPolicy?.focus, 'implementation');
+  assert.equal(task(id).reviewPolicy?.maxRounds, 3);
+  assert.throws(() => reply());
+  assert.throws(() => reply({ requiresApproval: false }));
+  const other = create({ enabled: false });
+  const pending = start(other);
+  await call(pending, 'ask_user', { question: 'More?' });
+  finish(pending);
+  assert.ok(task(other).questionId);
+  assert.throws(() => rozService.reply(1, other, { revision: task(other).revision, body: 'yes' }, undefined, true));
+});
+
 test('Codex schema changes retire only affected native roles and preserve compatible threads', async t => {
   const { syncCodexToolVersions } = await import('../roz-mcp.js');
   const mode = process.env.ROZ_FOLLOWUPS_MODE;
@@ -1839,6 +1883,19 @@ test('Codex schema changes retire only affected native roles and preserve compat
   const keys = [bind('', 'executor'), bind(task, 'executor'), bind(task, 'reviewer'), handoff.rozSessionId,
     bind('', 'executor', 'codex', true, 'side'), bind(create(), 'executor', 'pi'), bind(create(), 'executor', 'codex', false)];
   const flags = () => keys.map(key => rozDb.getRozSessionRuntimeAndLegacy(key)!.legacyTools);
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), keys.map(() => 0));
+  // Exact pre-nextSteps schemas (81a4825c), including the current history tools.
+  for (const [role, value] of Object.entries({
+    main: '076a8bdb5320c29e65015188d23915da7b4285f43c8f3e30154c166544a39c28',
+    side: 'c1e01b809cfc6d184480fcce409b9fdf8a723f85970cda7a27c9019e760821f5',
+    executor: '75d991c43caa0b58c8f9fcfcba19a9d5a5f5c6b6e40eb0973c1e0672fdfa118a',
+    handoff: 'd3fd0e0390b239a21208682d3a2e289e73a95beb85d4dcc4ff9a278fd5c99988',
+    reviewer: '583c4d7c4234a727a150d9107ec1031985952cad08170919c16a21e076faef78',
+  })) db.prepare('UPDATE app_config SET value=? WHERE key=?').run(value, 'roz.codex-tools.' + role);
+  syncCodexToolVersions();
+  assert.deepEqual(flags(), [0, 1, 0, 1, 0, 0, 0]);
+  db.exec('UPDATE roz_sessions SET legacy_tools=0');
   syncCodexToolVersions();
   assert.deepEqual(flags(), keys.map(() => 0));
   // Frozen immediately before adding choices to ask_user (bf4f2c8a).

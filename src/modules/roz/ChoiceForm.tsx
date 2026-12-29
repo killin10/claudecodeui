@@ -18,6 +18,16 @@ type Props = {
   children?: ReactNode;
 };
 
+/** Direct text action for chat choices and delivery cards, without form submission. */
+export function TextReplyButton({ children, onClick, disabled, label, className }: {
+  children: ReactNode; onClick: () => void; disabled?: boolean; label?: string; className: string;
+}) {
+  return <button type="button" aria-label={label} disabled={disabled} onClick={onClick}
+    className={className + ' focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60'}>
+    {children}
+  </button>;
+}
+
 /** Controlled plain-text answers for Roz conversations and task questions. The host owns every action. */
 export function ChoiceForm({ choices, instant, selected, text, busy, error, onSelect, onText, onSend, sendLabel, children }: Props) {
   const { t } = useTranslation('roz');
@@ -41,7 +51,7 @@ export function ChoiceForm({ choices, instant, selected, text, busy, error, onSe
           {recommended && <span className="ms-2 text-xs font-medium text-primary">{t('choiceRecommended')}</span>}
           {description && <span className="block text-xs text-muted-foreground">{description}</span>}
         </span>;
-        return direct ? <button key={id} type="button" className={style} onClick={() => onSend([id])}>{copy}</button>
+        return direct ? <TextReplyButton key={id} className={style} onClick={() => onSend([id])}>{copy}</TextReplyButton>
           : <label key={id} className={style}>
             <input type={multiple ? 'checkbox' : 'radio'} name={group} className="mt-1 shrink-0 accent-primary"
               checked={active} onChange={() => onSelect(!multiple ? [id] : active ? selected.filter(v => v !== id) : [...selected, id])} />

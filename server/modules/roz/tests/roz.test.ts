@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, before, test } from 'node:test';
 
-import { closeConnection, findActiveRozContext, getConnection, initializeDatabase, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
+import { closeConnection, findActiveRozContext, getConnection, initializeDatabase, rozDb, sessionsDb, userPreferencesDb } from '@/modules/database/index.js';
 import { createNormalizedMessage, dispatchIdentity } from '@/shared/index.js';
 
 import { RozError, rozStrings } from '../roz-i18n.js';
@@ -136,7 +136,7 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
   assert.match(main, /pass sensor with cron or use manage_task action sensor \(null to detach\)/);
   assert.match(main, /Probe Now runs only the probe and wakes the model only for new events/);
-  const previous = main.replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
+  const previous = main.replace(/When deliveryReply is true, .*?on that turn\. /, '').replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
     .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
     '0c4971469c5a1205e454aa32f77551eaffb04afa942b44b245db32f8a7ed9854');
@@ -446,6 +446,7 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
   assert.equal(rozService.detail(1, task.id).task.displayStatus, 'running');
   reportResult(active, 'draft-1', {
     outcome: 'completed',
+    nextSteps: ['Continue'],
     summary: 'Draft ready',
     artifacts: [{ title: 'Draft', body: 'Original draft' }],
   });
@@ -463,11 +464,12 @@ test('an in-flight supplement survives duplicate reconciliation and provider han
     .get(task.id) as RozRun;
   assert.equal(next.model, 'B');
   assert.equal(JSON.parse(next.input).task.approval, 1);
-  reportResult(next, 'draft-2', { outcome: 'completed', summary: 'Updated draft', artifacts: [] });
+  reportResult(next, 'draft-2', { outcome: 'completed', summary: 'Updated draft', nextSteps: ['Continue'], artifacts: [] });
   settle(next, 'succeeded', '');
   const updated = rozService.detail(1, task.id);
   assert.equal(updated.task.displayStatus, 'waiting');
   assert.equal(updated.task.question, rozStrings(1).reviewDraft);
+  assert.equal(getConnection().prepare('SELECT count(next_steps_json) FROM roz_timeline_entries WHERE subject_task_id=?').pluck().get(task.id), 0);
 });
 
 test('a late foreground result honors end, while unverified cancellation stays interrupted', () => {
@@ -1797,13 +1799,18 @@ test('a bound task can report after its submission ends and retry a delivered oc
     assert.equal(events().length, 1);
     await call('notify_user', progress);
     await call('notify_user', progress);
-    const result = {eventKey:'alarm-1',summary:'Time is up',digest:'Monitoring finished',
+    const result = {eventKey:'alarm-1',summary:'Time is up',digest:'Monitoring finished', nextSteps: [' Continue '],
       files: Array.from({ length: 13 }, (_, i) => ({ path: path.join(root, `file-${i}.md`), change: 'created' })),
       artifacts: [{ title: 'file-0.md', body: 'duplicate label' }, { title: 'Checklist', body: 'finished' }] };
     assert.ok((await call('deliver_result', { ...result, digest: 'x'.repeat(401) })).isError);
+    for (const nextSteps of [null, [' /run'], [{ action: 'go' }]]) {
+      assert.ok((await call('deliver_result', { ...result, nextSteps })).isError);
+    }
     const receipt = await call('deliver_result', result);
     assert.ok(!receipt.isError);
     assert.deepEqual(await call('deliver_result', result), receipt);
+    assert.ok((await call('deliver_result', { ...result, nextSteps: [] })).isError);
+    assert.deepEqual(events().at(-1)?.nextSteps, ['Continue']);
     const { rozDigestService } = await import('../roz-digest.service.js');
     const [delivery] = rozDigestService.list(1, { query: 'file-9.md', kind: 'task' }).items;
     assert.equal(delivery.summary, result.digest);
@@ -1846,6 +1853,41 @@ test('recent updates index only the artifacts of each event without paths or bod
   settle(run, 'succeeded', '');
 });
 
+test('next steps use the full timeline outside the requested page and fail closed on malformed data', async () => {
+  const { taskEvents } = await import('../roz-events.js');
+  const db = getConnection();
+  const owner = Number(db.prepare("INSERT INTO users(username,password_hash) VALUES ('steps-owner','unused')").run().lastInsertRowid);
+  const item = rozService.create(owner, execution('test'), {
+    title: 'Steps', requirement: 'Write', criteria: 'Done', requiresApproval: false,
+  });
+  const run = db.prepare(`UPDATE roz_runs SET state='active' WHERE task_id=? RETURNING ${ROZ_RUN_COLS}`).get(item.id) as RozRun;
+  const { eventId } = reportResult({ ...run, role: 'executor' }, 'steps', { summary: 'Ready', outcome: 'completed', artifacts: [], nextSteps: ['Continue'] });
+  const read = () => taskEvents(owner, eventId - 1, null, eventId)[0];
+  const saved = db.prepare('SELECT next_steps_json FROM roz_timeline_entries WHERE id=?').pluck().get(eventId) as string;
+  const revision = rozService.task(owner, item.id).revision;
+  assert.deepEqual(JSON.parse(saved), { version: 1, revision, items: ['Continue'] });
+  const set = db.prepare('UPDATE roz_timeline_entries SET next_steps_json=? WHERE id=?');
+  for (const invalid of ['{', '{"version":2}', JSON.stringify({ version: 1, revision: revision - 1, items: ['old'] }),
+    JSON.stringify({ version: 1, revision, items: ['!bad'] })]) {
+    set.run(invalid, eventId);
+    assert.equal(read().body, 'Ready');
+    assert.equal(read().nextSteps, undefined);
+  }
+  set.run(saved, eventId);
+  rozDb.insertMessage(owner, '', 'assistant', 'more');
+  assert.deepEqual(read().nextSteps, ['Continue']);
+  assert.ok(!('nextStepsJson' in read()));
+  const later = rozDb.insertTaskEventMessage(run, 'progress', 'later', 1);
+  assert.equal(read().nextSteps, undefined);
+  db.prepare('DELETE FROM roz_timeline_entries WHERE id=?').run(later);
+  db.prepare('UPDATE roz_tasks SET status=? WHERE id=?').run('queued', item.id);
+  assert.equal(read().nextSteps, undefined);
+  db.prepare('UPDATE roz_tasks SET status=? WHERE id=?').run('completed', item.id);
+  assert.deepEqual(read().nextSteps, ['Continue']);
+  rozDb.insertMessage(owner, '', 'user', 'new');
+  assert.equal(read().nextSteps, undefined);
+});
+
 test('deleting a task drains its run and keeps its conversation, reported files and artifact versions', async () => {
   const { readFile, mkdir } = await import('node:fs/promises');
   const { reportResult } = await import('../roz-results.js');
@@ -1863,7 +1905,8 @@ test('deleting a task drains its run and keeps its conversation, reported files 
   await writeFile(original, 'original');
   const files = [{ path: original, change: 'created' }];
   const artifacts = ['first', 'second'].map(body => ({ title: 'Draft', body }));
-  reportResult(run, 'draft', { summary: 'Ready', outcome: 'completed', artifacts, files });
+  reportResult({ ...run, role: 'executor' }, 'draft', { summary: 'Ready', outcome: 'completed', artifacts, files, nextSteps: ['Edit'] });
+  assert.deepEqual(taskEvents(owner, 0)[0].nextSteps, ['Edit']);
   const revision = rozService.task(owner, item.id).revision;
   assert.throws(() => rozService.change(1, item.id, { revision, action: 'delete' }));
   assert.throws(() => rozService.change(owner, item.id, { revision: revision - 1, action: 'delete' }));
@@ -1876,6 +1919,7 @@ test('deleting a task drains its run and keeps its conversation, reported files 
   assert.throws(() => rozService.detail(owner, item.id));
   const [event] = taskEvents(owner, 0);
   assert.equal(event.deleted, 1);
+  assert.equal(event.nextSteps, undefined);
   assert.deepEqual(event.files, files);
   assert.deepEqual(await Promise.all(event.artifacts.map(file => readFile(file.path!, 'utf8'))), ['first', 'second']);
   assert.equal(await readFile(original, 'utf8'), 'original');
@@ -2503,6 +2547,44 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
   assert.equal(seenRuns[0]?.model, 'ioc-model');
   assert.equal(seenRuns[0]?.permissionMode, 'plan');
   assert.equal(seenRuns[0]?.activeContext, true);
+
+  const { connectedClients } = await import('@/modules/websocket/index.js');
+  const frames: Record<string, unknown>[] = [];
+  const client = { userId: owner, readyState: 1, send: (data: string) => frames.push(JSON.parse(data)) };
+  connectedClients.add(client);
+  t.after(() => connectedClients.delete(client));
+  const job = rozService.create(owner, execution('test'), {
+    title: 'Run', requirement: 'Check', criteria: 'Report', requiresApproval: false,
+  });
+  const taskRun = rozDb.listEligibleRuns().find(row => row.task === job.id)!;
+  assert.ok(rozDb.claimQueuedRun(taskRun.id, taskRun.input, 'active'));
+  const { eventId } = reportResult(taskRun, 'step', { outcome: 'completed', summary: 'Done', artifacts: [], nextSteps: ['Continue'] });
+  settle(taskRun, 'succeeded', '');
+  const receipt = 'a'.repeat(32);
+  const options = { sessionId: boundSessionId, rozDeliveryReplyId: eventId, receipt };
+  const click = (content: string) => interceptor(fakeProvider, content, options, { userId: owner, send() {} }, fakeCreateRuntimeContext)!;
+  const text = `[Run](/roz#roz-event-${eventId}) Continue`;
+  await assert.rejects(click(text + '!'));
+  assert.deepEqual(frames.at(-1), { ...options, kind: 'roz_delivery_reply_rejected', reason: 'expired' });
+  const original = rozDb.insertActiveMainRun;
+  const failure = t.mock.method(rozDb, 'insertActiveMainRun', () => { throw new Error('private'); });
+  await assert.rejects(click(text), /private/);
+  assert.deepEqual(frames.at(-1), { ...options, kind: 'roz_delivery_reply_rejected', reason: 'failed' });
+  failure.mock.restore();
+  assert.equal(rozDb.insertActiveMainRun, original);
+  fakeProvider.runtime.run = async (_command, scoped) => {
+    assert.ok(!('rozDeliveryReplyId' in scoped) && !('receipt' in scoped));
+    assert.equal(JSON.parse(resolveActiveRozContext(directory, boundSessionId)!.context!).deliveryReply, true);
+    throw new Error('model failed');
+  };
+  await assert.rejects(click(text), /model failed/);
+  const accepted = frames.filter(row => row.kind === 'roz_message_reply_accepted');
+  assert.equal(accepted.length, 1);
+  assert.ok(Number(accepted[0].eventId) > eventId);
+  assert.deepEqual(accepted[0], { ...options, kind: 'roz_message_reply_accepted', eventId: accepted[0].eventId, quoted: true });
+  assert.equal(frames.filter(row => row.kind === 'roz_delivery_reply_rejected').length, 2);
+  await assert.rejects(click(text));
+  assert.equal(frames.at(-1)?.reason, 'expired');
 
   // Ordinary session returns null so providerRuntimeService dispatches directly.
   const ordinaryPromise = interceptor(
