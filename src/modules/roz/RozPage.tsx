@@ -648,7 +648,7 @@ export function RozPage({
                 )}
                 {url === '/roz' && overview.unread && <RozMessageDot />}
                 {url === '/roz/tasks' && overview.runningCount > 0 &&
-                  <span className="roz-running-dot absolute bottom-0.5 start-1 size-1.5 rounded-full bg-teal-600" />}
+                  <span className="roz-running-dot size-1.5 shrink-0 rounded-full bg-teal-600 dark:bg-teal-400" />}
                 {url === '/roz/tasks' && overview.pendingCount > 0 && (
                   <span aria-hidden="true" className="roz-task-badge items-center justify-center rounded-full font-semibold leading-none">
                     {overview.pendingCount > 9 ? '9+' : overview.pendingCount}

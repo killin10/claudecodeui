@@ -257,6 +257,22 @@ function active(count: number) {
   return threads;
 }
 
+it('keeps both running dots inline after their tab labels alongside the pending badge', async () => {
+  active(1);
+  fixture.busy.add('main');
+  const view = mount('/roz/tasks');
+  const reply = await within(conversation()).findByRole('img', { name: 'replying' });
+  const task = view.container.querySelector('nav a[href="/roz/tasks"]')!;
+  const running = task.querySelector('.roz-running-dot')!;
+  for (const indicator of [reply, running]) {
+    expect(indicator.previousElementSibling?.classList.contains('sr-only')).toBe(true);
+    expect(indicator.classList.contains('absolute')).toBe(false);
+    expect(indicator.classList.contains('shrink-0')).toBe(true);
+  }
+  expect(running.classList.contains('dark:bg-teal-400')).toBe(true);
+  expect(task.querySelector('.roz-task-badge')?.textContent).toBe('9+');
+});
+
 it.each([0, 4, 6])('shows a compact sidebar for %i active topics', async count => {
   active(count);
   mount('/workspace');

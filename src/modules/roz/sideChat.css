@@ -45,7 +45,7 @@
   flex: 0 1 auto;
   max-width: 35%;
 }
-.roz-header .roz-task-badge, .roz-header .roz-running-dot { display: none; }
+.roz-header .roz-task-badge { display: none; }
 .roz-header details > summary::-webkit-details-marker {
   display: none;
 }
@@ -121,11 +121,10 @@
   .roz-header .roz-brand { gap: 4px; }
   .roz-header .roz-brand h1 { max-width: min(22cqw, 6rem); }
   .roz-header .roz-brand a { line-height: 32px; }
-  .roz-header .roz-running-dot { display: block; }
   .roz-header .roz-task-badge {
     display: inline-flex;
     position: absolute;
-    inset-block-start: -2px;
+    inset-block-start: -4px;
     inset-inline-end: -2px;
     min-width: 12px;
     height: 12px;
