@@ -1201,6 +1201,36 @@ describe('roz UI', () => {
       refresh={refresh} /></MemoryRouter>;
   }
 
+  it('validates Sensor JSON, displays the first failure and confirms detaching while probing', async () => {
+    const view = render(recurringPage());
+    fireEvent.click(view.getByText('sensorConfigure'));
+    fireEvent.change(view.getByLabelText('sensorCommand'), { target: { value: '[]' } });
+    expect(view.getByText('sensorBind')).toHaveProperty('disabled', true);
+    fireEvent.change(view.getByLabelText('sensorCommand'), { target: { value: '["node","scan.js"]' } });
+    fireEvent.change(view.getByLabelText('cwd'), { target: { value: '/repo' } });
+    fireEvent.change(view.getByLabelText('timeoutSec'), { target: { value: '301' } });
+    expect(view.getByText('sensorBind')).toHaveProperty('disabled', true);
+    fireEvent.change(view.getByLabelText('timeoutSec'), { target: { value: '10' } });
+    const config = { command:['node','scan.js'], cwd:'/repo', timeoutSec:10 };
+    const bound = { ...recurring, revision:2, sensorBound:true };
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json(bound));
+    fireEvent.click(view.getByText('sensorBind'));
+    await waitFor(() => expect(view.queryByText('sensorBind')).toBeNull());
+    expect(rozApi.taskCommand).toHaveBeenCalledWith('routine', expect.objectContaining({ revision:1, action:'sensor', sensor:config }));
+    const sensor = { config, probing:true, budgetBlocked:false, failures:1, alerted:true,
+      recent:[{ at:new Date().toISOString(), durationMs:30, status:'error' as const, reason:'OFFLINE', newEvents:0 }] };
+    view.rerender(recurringPage(bound, { sensor }));
+    expect(view.getByText('runNow').closest('button')).toHaveProperty('disabled', true);
+    expect(view.getByText('sensorAlert')).toBeTruthy();
+    expect(view.getByText(JSON.stringify(config.command))).toBeTruthy();
+    expect(view.getByText('sensorHistory').closest('details')).toHaveProperty('open',false);
+    fireEvent.click(view.getByText('sensorUnbind'));
+    rozApi.taskCommand.mockResolvedValueOnce(Response.json({ ...recurring, revision:3 }));
+    fireEvent.click(view.getByText('sensorDetach'));
+    await waitFor(() => expect(rozApi.taskCommand).toHaveBeenLastCalledWith('routine',
+      expect.objectContaining({ action:'sensor', revision:2, sensor:null })));
+  });
+
   it('shows an empty run history and enabled controls before the first cron check', () => {
     const view = render(recurringPage(recurring, { runCount: 0, hasOpenRun: false, triggers: [{
       id: 'cron', kind: 'cron', enabled: true, cron: recurring.trackingCron!, timezone: recurring.trackingZone!,

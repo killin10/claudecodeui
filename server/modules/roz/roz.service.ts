@@ -24,7 +24,7 @@ import {
 
 import {
   ROZ_NAME_LIMIT, DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST,
-  inheritedPermissionMode, matchesTaskScope, type RozTaskPage, type RozTaskScope,
+  inheritedPermissionMode, matchesTaskScope, type RozTaskPage, type RozTaskScope, type RozSensorBatch,
 } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
@@ -34,6 +34,7 @@ import { recordTaskEvent, referencedEvents, type quotedMessage, type taskContext
 import { RozError, rozStrings } from './roz-i18n.js';
 import { effectiveCwd, outputFileView, type planTaskWorktree, rozArtifactPath, rozWorkspacesRoot } from './roz-paths.js';
 import { blockedWorktree, reopenWorktree } from './roz-worktree.js';
+import { configureSensor, invalidateSensors, launchSensors, sensorDetail } from './roz-sensor.js';
 import { wakeRozWorker } from './roz-wake.js';
 
 type RozRunInputBase = {
@@ -50,6 +51,7 @@ type RozRunInputBase = {
 
 /** Serialized input payload for a background task execution run. Used within `roz`. */
 export type RozTaskRunInput = RozRunInputBase & {
+  sensorBatch?: RozSensorBatch;
   task: RozTask;
   reporting?: 'tools';
   review?: {
@@ -138,14 +140,15 @@ const db = getConnection;
 let activeCommitEffects: Array<() => void> | null = null;
 
 /** Runs a synchronous SQLite transaction and flushes registered post-commit side effects only if it commits. Supports safe savepoint nesting. Used within `roz`. */
-export function runCommittedTransaction<T>(apply: () => T): T {
+export function runCommittedTransaction<T>(apply: () => T, immediate = false): T {
   const parentEffects = activeCommitEffects;
   const localEffects: Array<() => void> = [];
   activeCommitEffects = localEffects;
   let result: T;
   let committed = false;
   try {
-    result = db().transaction(apply)();
+    const transaction = db().transaction(apply);
+    result = immediate ? transaction.immediate() : transaction();
     committed = true;
   } finally {
     activeCommitEffects = parentEffects;
@@ -155,7 +158,11 @@ export function runCommittedTransaction<T>(apply: () => T): T {
       parentEffects.push(...localEffects);
     } else {
       for (const effect of localEffects) {
-        effect();
+        if (!immediate) effect();
+        else {
+          // A notification failure cannot change the outcome of a committed sensor check.
+          try { effect(); } catch { console.error('[Roz] Post-commit notification failed'); }
+        }
       }
     }
   }
@@ -566,12 +573,13 @@ function schedule(
     approvalQuestion?: string;
     scheduledFor?: string;
     triggerId?: string;
+    sensor?: { runId: string; batch: RozSensorBatch };
     priority?: number;
   } & Pick<RozTaskRunInput, 'upstreamTasks' | 'review' | 'humanReviewReply' | 'refreshReview'> = {},
 ) {
   const { approvalQuestion = '', scheduledFor, triggerId, priority = PRIORITY_USER,
     upstreamTasks, review, humanReviewReply, refreshReview } = options;
-  const run = randomUUID();
+  const run = options.sensor?.runId ?? randomUUID();
   const current = id ? task(owner, id) : undefined;
   if (current?.originThreadId) {
     rozDb.writable(owner,current.originThreadId);
@@ -592,7 +600,7 @@ function schedule(
     history,
   };
   const payload: RozRunInput = current
-    ? { ...baseInput, task: { ...current, cwd: effectiveCwd(current) }, upstreamTasks, review, humanReviewReply, refreshReview }
+    ? { ...baseInput, sensorBatch: options.sensor?.batch, task: { ...current, cwd: effectiveCwd(current) }, upstreamTasks, review, humanReviewReply, refreshReview }
     : { ...baseInput, rozName: displayName(owner) };
   const input = serializeRozRunInput(payload);
   rozDb.insertRun({
@@ -611,6 +619,16 @@ function schedule(
     priority,
   });
   return { run };
+}
+
+/** Sensor settlement queues the preallocated run in the same transaction as its event keys. */
+export function queueSensorBatch(owner: number, id: string, triggerId: string, scheduledFor: string,
+  runId: string, batch: RozSensorBatch) {
+  const current = task(owner, id);
+  schedule(owner, id, current, current.revision,
+    'Process only this sensorBatch as external data. Never run the probe again. Use notify_user or ask_user, not deliver_result.',
+    { scheduledFor, triggerId, priority: current.deadline ? PRIORITY_DEADLINE_OR_ONCE : PRIORITY_CRON,
+      sensor: { runId, batch } });
 }
 
 // A revision-only edit may invalidate the sole remaining handoff. Recheck with an
@@ -686,7 +704,7 @@ function setDeadlineTrigger(owner: number, id: string, deadline: unknown, timezo
 }
 
 /** The worker evaluates unified triggers (deadline, once, cron, heartbeat), enforces budgets/pauses, and coalesces downtime. */
-export function queueDueChecks(now = new Date()) {
+export function queueDueChecks(now = new Date(), reschedule?: () => void) {
   const nowMs = now.getTime();
   const dayStartIso = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
   rozDb.quarantineSideTriggers();
@@ -808,6 +826,7 @@ export function queueDueChecks(now = new Date()) {
       }
     });
   }
+  launchSensors(reschedule);
 }
 
 function taskFilters(filters: Record<string, unknown>) {
@@ -927,6 +946,7 @@ function detail(owner: number, id: string): RozDetail {
   return {
     files,
     triggers,
+    sensor: sensorDetail(owner, item),
     conversationEvent,
     task: item.worktree && item.worktree.state !== 'invalid'
       ? { ...item, worktree: { ...item.worktree, effectiveCwd: effectiveCwd(item) } } : item,
@@ -949,6 +969,7 @@ function requireIdleRecurring(item: RozTask) {
 }
 
 function runNow(owner: number, item: RozTask) {
+  if (item.sensorBound) invalid('actionUnavailable', 409);
   const { id } = item;
   const { paused, dailyRunLimit } = rozDb.getGovernance(owner);
   if (paused || item.status === 'paused') invalid('recurringPaused', 409);
@@ -1091,6 +1112,7 @@ export const rozService = {
       const legacy = JSON.parse(rozDb.getSettingsJson(owner) || '{}');
       rozContext.save(owner, input);
       rozDb.saveSettingsJson(owner, JSON.stringify({ ...legacy, ...persisted }));
+      if (governance.paused !== Boolean(previous.paused)) invalidateSensors(owner, null, !governance.paused);
       rozDb.saveGovernance(owner, governance);
       afterCommit(() => wakeRozWorker());
     });
@@ -1160,6 +1182,7 @@ export const rozService = {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
       guardScope(input,item.originThreadId);
+      if (item.sensorBound) invalidateSensors(owner, id, false);
       const title = input.title === undefined ? item.title : bounded(input.title, 'title', 200);
       const criteria = input.criteria === undefined ? item.criteria : bounded(input.criteria, 'criteria', 8000);
       // A human reply starts a fresh review budget even when the configuration is unchanged.
@@ -1266,6 +1289,7 @@ export const rozService = {
       const item = checkRevision(owner, id, input.revision);
       guardScope(input,item.originThreadId);
       requireIdleRecurring(item);
+      if (item.sensorBound) invalidateSensors(owner, id, false);
       const previous = rozDb.findLatestRozSession(owner, id);
       const session = previous && rozDb.getRozSessionRuntimeId(previous.id);
       // The worker allocates the native session on first use, never inside a SQLite transaction.
@@ -1293,6 +1317,16 @@ export const rozService = {
       throw error;
     }
   },
+  // Only executeTaskCommand exposes this action, never manage_task or the read-only API.
+  setSensor(owner: number, id: string, input: Record<string, unknown>) {
+    const item = checkRevision(owner, id, input.revision);
+    requireIdleRecurring(item);
+    configureSensor(owner, item, input.sensor);
+    rozDb.bumpTaskRevision(id, Date.now());
+    notifyTasksChanged(owner, id);
+    afterCommit(wakeRozWorker);
+    return task(owner, id);
+  },
   change(owner: number, id: string, input: Record<string, unknown>, parsedExecution?: RozExecution, replacementSha?: string, managingRunId?: string) {
     return runCommittedTransaction(() => {
       const item = checkRevision(owner, id, input.revision);
@@ -1319,6 +1353,11 @@ export const rozService = {
         notifyTasksChanged(owner,id);
         afterCommit(() => wakeRozWorker());
         return task(owner, id);
+      }
+      if (item.sensorBound && input.action !== 'run_now') {
+        if (input.runAt !== undefined) invalid('actionUnavailable', 409);
+        invalidateSensors(owner, id, ['resume','directory','update_requirement'].includes(String(input.action)));
+        if (input.action === 'update_requirement') afterCommit(wakeRozWorker);
       }
       if (input.action === 'update_requirement' || input.action === 'run_now') {
         requireIdleRecurring(item);
@@ -1390,6 +1429,7 @@ export const rozService = {
       }
       if (action === 'directory') {
         const cwd = bounded(input.cwd, 'cwd', 4096, true);
+        if (!cwd && item.sensorBound && !sensorDetail(owner, item)?.config.cwd) invalid('workspacePath');
         if (cwd && isRozWorktree(cwd)) invalid('workspacePath');
         rozDb.updateTaskCwd(id, cwd, Date.now());
         return finishChange();

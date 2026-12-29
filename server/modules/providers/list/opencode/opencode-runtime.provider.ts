@@ -7,6 +7,7 @@ import type {
 } from '@opencode/client';
 
 import { resolveActiveRozContext } from '@/modules/providers/services/roz-mcp-bridge.service.js';
+import { sensorUserTurn } from '@/modules/providers/services/roz-turn-preflight.js';
 import { parseOpenCodeModel } from '@/modules/providers/list/opencode/opencode-config.js';
 import {
   normalizeAttachmentDescriptors,
@@ -644,6 +645,7 @@ class OpenCodeRun {
       permissionMode: this.options.permissionMode, permissionModeExplicit: this.options.permissionModeExplicit === true, model,
     }, signal));
     this.projectId = nativeSession.projectID;
+    const sensorPrompt = roz && sensorUserTurn(roz);
     const rozContextInjected = roz
       ? await withOpenCodeStage('session preparation', () => prepareRozHost(client, this.directory, nativeSession.id, roz, signal, this.appSessionId))
       : false;
@@ -657,7 +659,7 @@ class OpenCodeRun {
       });
     const input = {
       sessionID: nativeSession.id,
-      text: roz && !rozContextInjected ? (roz.context ?? text) : text,
+      text: sensorPrompt ?? (roz && !rozContextInjected ? (roz.context ?? text) : text),
       ...(files.length ? { files } : {}),
     };
     if (retainedClient) {

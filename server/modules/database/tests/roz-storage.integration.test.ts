@@ -96,6 +96,7 @@ test('upgrades the eed4f0ac store without breaking references, search or command
         'CREATEINDEXidx_roz_thread_feedONroz_timeline_entries(owner,thread_id,id)WHEREstream_task_idISNULL',
         'CREATEINDEXidx_roz_thread_tasksONroz_tasks(owner,origin_thread_id,status)',
         'CREATEINDEXidx_roz_thread_listONroz_threads(owner,archived_at,updated_atDESC)')
+      .concat('CREATEINDEXidx_roz_sensor_events_runONroz_sensor_events(run_id)')
       .concat('CREATEINDEXidx_roz_followups_liveONroz_followups(owner,updated_atDESC,idDESC)WHEREclosed_atISNULL')
       .concat("CREATEINDEXidx_roz_tasks_pending_depsONroz_tasks(owner,status)WHEREdeletion=0ANDstatus='queued'ANDdepends_on<>'[]'")
       .sort();
@@ -104,7 +105,7 @@ test('upgrades the eed4f0ac store without breaking references, search or command
       assert.deepEqual(objects('agent_*'), []);
       assert.deepEqual(objects('idx_agent_*'), []);
       assert.deepEqual(definitions("type IN ('index','trigger') AND (name GLOB 'idx_roz_*' OR name GLOB 'roz_*')").sort(), expectedDDL);
-      assert.deepEqual(objects('roz_*'), ['roz_artifacts','roz_followups','roz_interactions','roz_output_files','roz_profiles','roz_runs','roz_session_directory','roz_sessions','roz_stop_tracking','roz_tasks','roz_threads','roz_timeline_entries','roz_triggers']);
+      assert.deepEqual(objects('roz_*'), ['roz_artifacts','roz_followups','roz_interactions','roz_output_files','roz_profiles','roz_runs','roz_sensor_events','roz_session_directory','roz_sessions','roz_stop_tracking','roz_tasks','roz_threads','roz_timeline_entries','roz_triggers']);
       assert.deepEqual(db.pragma('foreign_key_check'), []);
       assert.equal(db.prepare('SELECT roz_session_id FROM roz_runs JOIN roz_artifacts ON run_id=roz_runs.id').pluck().get(), 'main');
       assert.deepEqual(rozDb.getTask(1, 'task')?.dependsOn, []);

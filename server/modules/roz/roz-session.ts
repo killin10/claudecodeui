@@ -8,6 +8,7 @@ import { broadcastToConnectedClients, chatRunRegistry } from '@/modules/websocke
 import { AppError, dispatchIdentity, isOwnerScopedProvider } from '@/shared/index.js';
 import type { RozExecution, ProviderRuntimeWriter, SessionSubmission } from '@/shared/index.js';
 
+import { sensorSnapshotIntact } from './roz-sensor.js';
 import { settle } from './roz-results.js';
 import { rozThreads } from './roz-threads.service.js';
 import { requireReadyWorktree } from './roz-worktree.js';
@@ -159,7 +160,12 @@ async function openSession(owner: number,threadId: string|null) {
 /** Session restart recovery calls this inside the transaction that consumes the native session marker. */
 export function resumeRozRun(session: string, instruction: string, hasNativeHistory = true) {
   const run = rozDb.findResumableRun(session);
-  if (!run || (!hasNativeHistory && run.role !== 'reviewer')) return;
+  if (!run) return;
+  if (run.task && (!sensorSnapshotIntact(run.id, run.input) || (!hasNativeHistory && rozDb.sensorKeys(run.id).length))) {
+    settle(run, 'interrupted', 'Sensor 上下文不完整，请核对原运行。');
+    return;
+  }
+  if (!hasNativeHistory && run.role !== 'reviewer') return;
 
   const { owner } = run;
   let threadId: string | null;

@@ -183,6 +183,9 @@ export async function executeTaskCommand(
   taskId: string,
   body: Record<string, unknown>,
 ) {
+  if (body.action === 'sensor') {
+    return runWebCommand(owner, `task.command:${taskId}`, body, () => rozService.setSensor(owner, taskId, body));
+  }
   if (body.action === 'answer_question' || body.action === 'approve_draft') {
     return runWebCommand(owner, `task.command:${taskId}`, body, () => replyFromCard(owner, taskId, body));
   }

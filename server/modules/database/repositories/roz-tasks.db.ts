@@ -84,6 +84,8 @@ const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thre
   ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
   t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
+  EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron'
+    AND tr.enabled=1 AND tr.sensor_state IS NOT NULL) AS sensorBound,
   (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.session_id END
     FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='executor'
@@ -185,8 +187,8 @@ export function decodeWorktree(raw: string | null): RozTask['worktree'] {
   } catch { return invalid; }
 }
 
-function decodeTask({ depends_on, review_policy, worktree, ...row }: TaskRow): RozTask {
-  return { ...row, originUrl: row.originThreadId ? '/roz?thread=' + row.originThreadId : '/roz', worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
+function decodeTask({ depends_on, review_policy, worktree, sensorBound, ...row }: TaskRow): RozTask {
+  return { ...row, ...(sensorBound && { sensorBound: true }), originUrl: row.originThreadId ? '/roz?thread=' + row.originThreadId : '/roz', worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
 }
 
 // Resolve the entire page in one owner-scoped read, including parents outside the page.
@@ -576,7 +578,7 @@ export const rozTasksDb = {
          LEFT JOIN roz_tasks t ON t.id = tr.task_id
          LEFT JOIN roz_profiles a ON a.owner = tr.owner
          WHERE tr.enabled = 1 AND t.origin_thread_id IS NULL
-           AND tr.next_fire_at > 0
+           AND tr.sensor_state IS NULL AND tr.next_fire_at > 0
            AND tr.next_fire_at <= ?
            AND (
              (tr.kind = 'heartbeat' AND COALESCE(a.paused, 0) = 0)
@@ -644,7 +646,7 @@ export const rozTasksDb = {
           `UPDATE roz_triggers
            SET next_fire_at = ?, last_fired_at = ?, enabled = ?${succeededSql},
                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-           WHERE id = ? AND enabled = 1 AND next_fire_at = ?
+           WHERE id = ? AND enabled = 1 AND sensor_state IS NULL AND next_fire_at = ?
              AND NOT EXISTS (SELECT 1 FROM roz_tasks WHERE id=roz_triggers.task_id AND origin_thread_id IS NOT NULL)`,
         )
         .run(...params).changes > 0;
@@ -703,7 +705,7 @@ export const rozTasksDb = {
          LEFT JOIN roz_tasks t ON t.id = tr.task_id
          LEFT JOIN roz_profiles a ON a.owner = tr.owner
          WHERE tr.enabled = 1 AND t.origin_thread_id IS NULL
-           AND tr.next_fire_at > 0
+           AND tr.sensor_state IS NULL AND tr.next_fire_at > 0
            AND (
              (tr.kind = 'heartbeat' AND COALESCE(a.paused, 0) = 0)
              OR (

@@ -1009,6 +1009,11 @@ export const rozRunsDb = {
   },
 
   deleteTaskRuns(owner: number, taskId: string) {
+    const db = getConnection();
+    db.prepare(`DELETE FROM roz_sensor_events WHERE trigger_id IN
+      (SELECT id FROM roz_triggers WHERE owner=? AND task_id=?)`).run(owner, taskId);
+    db.prepare(`UPDATE roz_triggers SET sensor_state=NULL, spec_json=json_remove(spec_json,'$.sensor')
+      WHERE owner=? AND task_id=? AND sensor_state IS NOT NULL`).run(owner, taskId);
     getConnection().prepare('DELETE FROM roz_runs WHERE owner = ? AND task_id = ?').run(owner, taskId);
   },
 

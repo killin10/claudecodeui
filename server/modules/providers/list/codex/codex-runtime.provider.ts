@@ -344,7 +344,7 @@ class CodexRun {
       this.events.emit({ kind: 'session_created', sessionId: this.threadId, newSessionId: this.threadId });
     }
     const normalizedImages = normalizeImageDescriptors(images);
-    const text = appendFilesInputTag(command, files) || (normalizedImages.length ? 'Please analyze the attached image(s).' : command);
+    const text = appendFilesInputTag(this.roz?.userPrompt ?? command, files) || (normalizedImages.length ? 'Please analyze the attached image(s).' : command);
     const input = buildCodexInputItems(text.trim() ? text : 'Please analyze the attached image(s).', normalizedImages, cwd)
       .map(item => item.type === 'text' ? { ...item, text_elements: [] } : { ...item, type: 'localImage' });
     // Resume of an already-loaded thread retains its old settings. Apply the

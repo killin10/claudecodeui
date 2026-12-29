@@ -40,6 +40,7 @@ import {
 import { filterRetiredOutputs, rozOutputText, settle } from './roz-results.js';
 import { runObservations } from './roz-run-stats.js';
 import { extractRunUsage } from './roz-run-usage.js';
+import { cancelSensors, drainSensors, nextSensorTime, sensorSnapshotIntact } from './roz-sensor.js';
 import { registerRozWorkerWaker } from './roz-wake.js';
 
 const busy = new Set<string>();
@@ -113,6 +114,10 @@ function claim(run: RozRun): boolean {
   if (run.state === 'active') return true;
   // Main snapshots are refreshed in submit, including for recovered unsubmitted claims.
   if (!run.task) return rozDb.claimQueuedRun(run.id, run.input, randomBytes(32).toString('hex'));
+  if (!sensorSnapshotIntact(run.id, run.input)) {
+    if (rozDb.claimQueuedRun(run.id, run.input, '')) settle(run, 'interrupted', 'Sensor 快照不完整，请核对原运行。');
+    return false;
+  }
   const context = parseRozRunInput(run.input);
   if (skipStaleReview(run, context, 'queued')) return false;
   let reportingMode: string | null = null;
@@ -144,6 +149,10 @@ function claim(run: RozRun): boolean {
 }
 
 async function submit(run: RozRun) {
+  if (run.task && !sensorSnapshotIntact(run.id, run.input)) {
+    settle(run, 'interrupted', 'Sensor 快照不完整，请核对原运行。');
+    return;
+  }
   const context = run.task ? parseRozRunInput(run.input) : undefined;
   let task = run.task ? rozService.task(run.owner, run.task) : undefined;
   let baseSha: string | undefined;
@@ -345,7 +354,7 @@ function nextScheduleDelayMs(): number {
   if (busy.size > 0) return ACTIVE_POLL_MS;
   if (rozDb.hasAnyOpenWork()) return ACTIVE_POLL_MS;
 
-  const nextCheck = rozDb.findNextDueCheckTime();
+  const nextCheck = Math.min(rozDb.findNextDueCheckTime() ?? Infinity, nextSensorTime() ?? Infinity);
   if (nextCheck) {
     return Math.min(IDLE_SWEEP_MS, Math.max(ACTIVE_POLL_MS, nextCheck - Date.now()));
   }
@@ -384,7 +393,9 @@ function tick() {
     }
   }
   try {
-    queueDueChecks();
+    queueDueChecks(new Date(), () => {
+      if (running) scheduleNext(nextScheduleDelayMs());
+    });
   } catch (error) {
     console.error('[Roz] Could not enqueue scheduled checks', error);
   }
@@ -461,6 +472,7 @@ export const rozWorker = {
   },
   stopScheduling(): void {
     running = false;
+    cancelSensors();
     rozDigestWorker.stop();
     registerRozWorkerWaker(null);
     unsubscribeSubmissionTerminal?.();
@@ -483,6 +495,7 @@ export const rozWorker = {
     await Promise.allSettled([
       ...inFlightRuns,
       maintenance,
+      drainSensors(),
       rozDigestWorker.drain(),
       drainTaskDeletions(),
       rozWorkspace.drain(),

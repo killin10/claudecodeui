@@ -200,7 +200,9 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
     ? 'Independently review this round against task.requirement, task.criteria and reviewPolicy.focus. Read only; return one verdict.'
     : comments
       ? 'Independently evaluate every review comment. Fix valid issues and explain each disagreement. Verify, then request_review again before deployment.'
-      : 'Review approved. Continue the original requirement, including authorized deployment and acceptance, then deliver_result. Respect separate human approval requirements.';
+      : task.sensorBound
+        ? 'Review approved. Continue authorized work on this batch. Respect human approval requirements and use notify_user, never deliver_result.'
+        : 'Review approved. Continue the original requirement, including authorized deployment and acceptance, then deliver_result. Respect separate human approval requirements.';
   const next = rozService.queueReviewTurn(run.owner, run.task, request, {
     action, sourceRun: run.id, summary, artifacts, comments, note,
   }, reviewer);
@@ -211,6 +213,8 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
 export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion: boolean | 'escalation' = false) {
   const escalation = reviewQuestion === 'escalation';
   rozDb.taskOrigin(origin.owner,origin.task);
+  if (origin.role !== 'reviewer' && result.outcome === 'completed' && rozDb.getTask(origin.owner, origin.task)?.sensorBound)
+    throw new Error('Sensor subscriptions stay open. Use notify_user or ask_user instead of deliver_result.');
   const validated = validateReport(origin, result);
   const { status, summary, artifacts, files } = validated;
 

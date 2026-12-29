@@ -53,6 +53,56 @@ export function inheritedPermissionMode(previous: string, supported: readonly st
 
 export type RozTriggerKind = 'cron' | 'once' | 'deadline' | 'file_watch' | 'heartbeat';
 
+/** Web-only configuration stored under the cron trigger's spec.sensor. */
+export type RozSensorConfig = { command: string[]; cwd?: string; timeoutSec?: number };
+
+/** Immutable external event data carried by a single scheduled run. */
+export type RozSensorBatch = {
+  v: 1;
+  events: Array<{ eventKey: string; entityKey?: string; type: string; data: Record<string, unknown> }>;
+};
+
+/** A committed check, not the outcome of the model that may consume it. */
+export type RozSensorCheck = {
+  at: string;
+  durationMs: number;
+  status: 'noop' | 'queued' | 'error';
+  reason: string;
+  newEvents: number;
+  runId?: string;
+};
+
+/** Task detail deliberately omits cursor contents and lease credentials. */
+export type RozSensorDetail = {
+  config: RozSensorConfig;
+  failures: number;
+  alerted: boolean;
+  probing: boolean;
+  budgetBlocked: boolean;
+  recent: RozSensorCheck[];
+};
+
+function validSensorString(arg: unknown): arg is string {
+  return typeof arg === 'string' && !!arg.trim() && !/[\0\uD800-\uDFFF]/u.test(arg)
+    && new TextEncoder().encode(arg).length <= 4096;
+}
+
+/** Validate the editor fields independently. The server also verifies the native directory. */
+export const sensorFields = {
+  command: (value: unknown) => Array.isArray(value) && value.length >= 1 && value.length <= 32 && value.every(validSensorString),
+  cwd: (value: unknown) => validSensorString(value) && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(value),
+  timeoutSec: (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 300,
+};
+
+/** Shared by the Web editor and command handler. Reject unknown fields rather than silently dropping them. */
+export function validSensorConfig(value: unknown): value is RozSensorConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['command', 'cwd', 'timeoutSec'].includes(key))) return false;
+  const { command, cwd, timeoutSec } = value as RozSensorConfig;
+  return sensorFields.command(command) && (cwd === undefined || sensorFields.cwd(cwd))
+    && (timeoutSec === undefined || sensorFields.timeoutSec(timeoutSec));
+}
+
 export type RozTriggerSummary = {
   id: string;
   kind: RozTriggerKind;
@@ -382,6 +432,7 @@ export type RozTask = RozExecution & {
   dependencies?: Array<{ id: string; title: string; status: RozStatus }>;
   displayStatus?: RozTaskDisplayStatus;
   trackingCron?: string;
+  sensorBound?: boolean;
   trackingZone?: string;
   nextCheck?: number;
   deadline?: number;
@@ -488,6 +539,7 @@ export type RozDetail = {
   schedulingPaused?: boolean;
   files?: RozOutputFile[];
   triggers?: RozTriggerSummary[];
+  sensor?: RozSensorDetail;
   conversationEvent?: number;
   /** A combined timeline question replaces its paired summary only in the activity view. */
   questions?: (RozMessage & { summaryMessageId?: number | null })[];

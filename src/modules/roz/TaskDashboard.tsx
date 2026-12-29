@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, Clock, History, Settings2, Timer } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useImperativeHandle, useMemo, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
@@ -88,7 +88,9 @@ function RunSummary({ run, duration, serverNow }: {
   );
 }
 
-function RunHistory({ detail }: { detail: RozDetail }) {
+type RunFocus = Ref<(id: string) => void>;
+
+function RunHistory({ detail, focusRun }: { detail: RozDetail; focusRun?: RunFocus }) {
   const { t, i18n } = useTranslation('roz');
   const duration = useMemo(() => durationFormatter(i18n.language), [i18n.language]);
   type Page = Pick<RozDetail, 'runs' | 'beforeRun'>;
@@ -100,13 +102,32 @@ function RunHistory({ detail }: { detail: RozDetail }) {
   const [error, setError] = useState('');
   const runs = [...detail.runs, ...older.runs];
   const total = detail.runCount ?? runs.length;
-  async function loadEarlier() {
+  function focus(id: string) {
+    const node = document.getElementById('run-' + id);
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView?.({ block: 'center' });
+    return !!node;
+  }
+  useImperativeHandle(focusRun, () => id => {
+    if (!focus(id)) void loadEarlier(id);
+  });
+  async function loadEarlier(target?: string) {
     if (!older.beforeRun || loading) return;
     setLoading(true);
     setError('');
     try {
-      const page = await readApiJson<Page>(await api.roz.taskDetail(detail.task.id, {}, older.beforeRun));
-      setOlder({ beforeRun: page.beforeRun, runs: [...older.runs, ...page.runs] });
+      let cursor = older.beforeRun;
+      const additions: Page['runs'] = [];
+      do {
+        const page = await readApiJson<Page>(await api.roz.taskDetail(detail.task.id, {}, cursor));
+        additions.push(...page.runs);
+        if (!target || !page.beforeRun || page.runs.some(run => run.id === target)) {
+          setOlder({ beforeRun: page.beforeRun, runs: [...older.runs, ...additions] });
+          if (target) requestAnimationFrame(() => focus(target));
+          break;
+        }
+        cursor = page.beforeRun;
+      } while (cursor);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -126,7 +147,7 @@ function RunHistory({ detail }: { detail: RozDetail }) {
           const times = [['plannedTime', run.scheduledFor], ['queuedAt', run.createdAt], ['startedAt', run.startedAt], ['finishedAt', run.finishedAt]] as const;
           const [label, color] = RUN_BADGES[run.state];
           return (
-            <li key={run.id} className="space-y-1.5 px-4 py-3 text-xs">
+            <li key={run.id} id={'run-' + run.id} tabIndex={-1} className="space-y-1.5 px-4 py-3 text-xs focus:bg-primary/10 focus:outline-none">
               <div className="flex flex-wrap items-center gap-1.5">
                 <strong className="font-mono">#{total - index}</strong>
                 <span className="rounded border bg-muted/40 px-1.5 py-0.5">{run.role === 'reviewer' && run.runStats?.reviewRound
@@ -202,7 +223,8 @@ function Properties({ task }: { task: RozTask }) {
 type Edits = { execution?: RozExecution; cwd?: string };
 
 /** TaskDetailView keeps configuration and run history alongside the task's reading column. */
-export function TaskDashboard({ task, detail, busy, change, clearError, children }: {
+export function TaskDashboard({ task, detail, busy, change, clearError, children, focusRun }: {
+  focusRun?: RunFocus;
   children?: ReactNode;
   task: RozTask;
   detail: RozDetail;
@@ -283,7 +305,7 @@ export function TaskDashboard({ task, detail, busy, change, clearError, children
           </fieldset>
         )}
       </section>
-      <RunHistory key={detail.beforeRun} detail={detail} />
+      <RunHistory focusRun={focusRun} key={detail.beforeRun} detail={detail} />
     </aside>
   );
 }

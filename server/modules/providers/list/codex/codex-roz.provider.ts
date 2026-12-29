@@ -6,13 +6,17 @@ import {
 } from '@/modules/providers/services/roz-mcp-bridge.service.js';
 import {
   buildRozRoleInstructions,
+  sensorUserTurn,
   verifyRozMcpTools,
 } from '@/modules/providers/services/roz-turn-preflight.js';
 import type { AnyRecord } from '@/shared/types.js';
 
 /** Adds Roz instructions and task tools to a native Codex thread and forwards its dynamic tools to the live submission's MCP endpoint. */
 export class CodexRozHost {
-  private constructor(private rozContext: NonNullable<ReturnType<typeof resolveActiveRozContext>>, private session: string) {}
+  readonly userPrompt?: string;
+  private constructor(private rozContext: NonNullable<ReturnType<typeof resolveActiveRozContext>>, private session: string) {
+    this.userPrompt = sensorUserTurn(rozContext);
+  }
 
   static forSession(cwd: string, session: string) {
     const context = resolveActiveRozContext(cwd, session);

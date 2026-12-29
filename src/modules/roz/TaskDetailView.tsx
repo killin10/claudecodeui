@@ -10,6 +10,7 @@ import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
 import { RecurringActionButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
 import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
+import { SensorPanel } from '@/modules/roz/SensorPanel';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
 import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -114,6 +115,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
   const task = receipt && receipt.revision > detail.task.revision
     ? { ...detail.task, ...receipt, displayStatus: receipt.status === detail.task.status ? detail.task.displayStatus : undefined }
     : detail.task;
+  // Pin the editor to the inspected revision, including while polling refreshes the task.
+  const [editingSensor, setEditingSensor] = useState<number>();
+  const focusRun = useRef<(id: string) => void>(null);
   // Displays mutation errors returned by task control commands.
   const [error, setError] = useState('');
   // Lock the controls for the entire batch, including its final refresh.
@@ -215,7 +219,8 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         </Link>
         {!readOnly && <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
           {task.trackingCron && <>
-            <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused} className={SECONDARY} />
+            {detail.sensor && <span className="self-center text-xs text-muted-foreground">{t('sensorBlocked')}</span>}
+            <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused || !!task.sensorBound || !!detail.sensor} className={SECONDARY} />
             <RecurringActionButton {...recurring} action="rotate_session" className={SECONDARY} />
           </>}
           {['waiting', 'running', 'queued'].includes(task.status) && (
@@ -254,6 +259,8 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
       </div>}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-4">
+          {!readOnly && (detail.sensor || editingSensor !== undefined) && <SensorPanel {...recurring} detail={detail}
+            paused={paused} revision={editingSensor} edit={setEditingSensor} openRun={id => focusRun.current?.(id)} />}
           {(current || waiting || issue) && (
             <section className={`space-y-2 rounded-xl border p-4 sm:px-5 ${waiting ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300' : issue ? ERROR : 'bg-card text-muted-foreground'}`}>
               <h3 className="flex items-center gap-1.5 text-xs font-semibold">
@@ -299,11 +306,12 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
             </ol>
           </details>}
         </div>
-        <TaskDashboard key={String(readOnly)} task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={recurring.clearError}>
+        <TaskDashboard focusRun={focusRun} key={String(readOnly)} task={task} detail={detail} busy={busy || task.worktree?.state === 'removing'} change={change} clearError={recurring.clearError}>
           {!readOnly && task.worktree && <TaskWorktree
             key={[task.id, task.revision, task.status, task.worktree.state === 'invalid' ? 'invalid' : task.worktree.generation].join(':')}
             task={task} hasOpenRun={hasOpenRun} busy={busy} run={runWorktree} />}
-          {!readOnly && task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued} />}
+          {!readOnly && task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued}
+            configure={detail.sensor || editingSensor !== undefined ? undefined : () => { setError(''); setEditingSensor(task.revision); }} />}
         </TaskDashboard>
       </div>
     </>

@@ -128,6 +128,7 @@ export function findActiveRozContext(
            CASE WHEN r.task_id IS NOT NULL AND r.reporting_mode='tools' AND b.role='executor'
              THEN COALESCE(b.report_token, '') ELSE '' END AS reportToken,
            CASE WHEN @turnScoped=1 OR json_extract(r.input, '$.interactive')=1
+             OR json_type(r.input, '$.sensorBatch')='object'
              OR json_type(r.input, '$.authorizedSources')='array' THEN r.input END AS context
     ${liveBinding}
       AND COALESCE(NULLIF(b.cwd, ''), b.directory) IN (@resolvedDirectory, @directory)

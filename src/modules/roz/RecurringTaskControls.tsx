@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, ListChecks, Play, RefreshCw } from 'lucide-react';
+import { ChevronRight, Clock, ListChecks, Play, Radar, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -6,11 +6,12 @@ import { useTranslation } from 'react-i18next';
 import { TaskEditButton } from '@/modules/roz/TaskEditButton';
 import { Dialog, DialogContent, DialogTrigger } from '@/shared/ui/Dialog';
 import { formatDateTime24 } from '@/shared/utils';
-import type { RozDetail, RozTask } from '@shared/roz';
+import type { RozDetail, RozSensorConfig, RozTask } from '@shared/roz';
 
 type Command = { revision: number } & (
   | { action: 'reschedule'; cron: string; timezone: string }
   | { action: 'update_requirement'; requirement: string; criteria: string }
+  | { action: 'sensor'; sensor: RozSensorConfig | null }
   | { action: 'run_now' }
   | { action: 'rotate_session'; archivePrevious: boolean }
 );
@@ -106,7 +107,8 @@ export function TaskRequirements({ task, busy, blocked, change, clearError, chil
 }
 
 /** TaskDetailView inserts this single-column schedule in TaskDashboard before management. */
-export function TaskSchedule({ task, busy, blocked, change, clearError, triggers, paused, queued }: Controls & {
+export function TaskSchedule({ task, busy, blocked, change, clearError, triggers, paused, queued, configure }: Controls & {
+  configure?: () => void;
   triggers: RozDetail['triggers'];
   paused: boolean;
   queued: boolean;
@@ -163,6 +165,8 @@ export function TaskSchedule({ task, busy, blocked, change, clearError, triggers
         {paused && <p className="text-muted-foreground">{t('recurringPaused')}</p>}
         {queued && <p role="status" className="font-medium text-primary">{t('runQueued')}</p>}
       </div>
+      {configure && <button className="flex w-full items-center justify-center gap-1.5 border-t p-3 font-medium text-primary hover:bg-muted disabled:opacity-50"
+        disabled={busy || blocked} onClick={configure}><Radar aria-hidden size={14} />{t('sensorConfigure')}</button>}
     </section>
   );
 }

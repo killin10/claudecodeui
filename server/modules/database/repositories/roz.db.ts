@@ -7,6 +7,7 @@ import { initializeSessionDeletionTrigger } from './idempotency-receipts.db.js';
 import { rozFollowupsDb } from './roz-followups.db.js';
 import { rozRunsDb } from './roz-runs.db.js';
 import { rozThreadsDb } from './roz-threads.db.js';
+import { rozSensorsDb } from './roz-sensors.db.js';
 import { rozTasksDb } from './roz-tasks.db.js';
 import { rozWorkspaceDb } from './roz-workspace.db.js';
 
@@ -40,6 +41,7 @@ const ROZ_TRIGGERS_TABLE_COLUMNS_SQL = `
   cron TEXT,
   timezone TEXT NOT NULL DEFAULT 'UTC',
   spec_json TEXT NOT NULL DEFAULT '{}',
+  sensor_state TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,
   next_fire_at INTEGER NOT NULL DEFAULT 0,
   last_fired_at INTEGER,
@@ -799,6 +801,18 @@ export function initializeRoz(db: Database) {
       migrateLegacyBindingsAndRuns(db);
       migrateLegacyTimelineAndOutputs(db);
       migrateLegacyTriggersAndInteractions(db);
+      if (!getColumnNames(db, 'roz_triggers').includes('sensor_state')) {
+        db.exec('ALTER TABLE roz_triggers ADD COLUMN sensor_state TEXT');
+      }
+      // Install after any legacy table rebuild. The candidate run can be inserted after its keys.
+      db.exec(`CREATE TABLE IF NOT EXISTS roz_sensor_events (
+        trigger_id TEXT NOT NULL REFERENCES roz_triggers(id) ON DELETE CASCADE,
+        event_key TEXT NOT NULL COLLATE BINARY,
+        run_id TEXT REFERENCES roz_runs(id) DEFERRABLE INITIALLY DEFERRED,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (trigger_id, event_key)
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS idx_roz_sensor_events_run ON roz_sensor_events(run_id);`);
       if (!getColumnNames(db, 'roz_tasks').includes('digest')) {
         db.exec("ALTER TABLE roz_tasks ADD COLUMN digest TEXT NOT NULL DEFAULT ''");
       }
@@ -950,13 +964,14 @@ export function initializeRoz(db: Database) {
 
 /**
  * Composed Roz persistence facade backed by aggregate repositories:
- * `rozWorkspaceDb`, `rozTasksDb`, and `rozRunsDb`.
+ * `rozWorkspaceDb`, `rozTasksDb`, `rozSensorsDb`, and `rozRunsDb`.
  * Used exclusively by `server/modules/roz/`.
  */
 export const rozDb = {
   ...rozWorkspaceDb,
   ...rozFollowupsDb,
   ...rozTasksDb,
+  ...rozSensorsDb,
   ...rozThreadsDb,
   ...rozRunsDb,
 };

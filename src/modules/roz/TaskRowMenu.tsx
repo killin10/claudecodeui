@@ -45,6 +45,7 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
         const open = detail.hasOpenRun ?? detail.runs.some(run => run.state === 'queued' || run.state === 'active');
         if (detail.task.revision !== revision) setCheck(t('taskChanged'));
         else if (!canManageSchedule(detail.task) || open) setCheck(t('recurringBusy'));
+        else if (action === 'run_now' && detail.sensor) setCheck(t('sensorBlocked'));
         else if (action === 'run_now' && (detail.schedulingPaused || detail.task.status === 'paused')) setCheck(t('recurringPaused'));
         else setCheck('');
       } catch (err) {
@@ -104,7 +105,8 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   const idle = canManageSchedule(task);
 
   if (mutable && !closed && (schedule || paused)) {
-    if (idle && !paused) items.push({ key: 'run', label: t('runNow'), icon: Play, onSelect: confirm('run_now') });
+    if (idle && !paused) items.push({ key: 'run', label: t('runNow'), icon: Play, disabled: !!task.sensorBound,
+      description: task.sensorBound ? t('sensorBlocked') : undefined, onSelect: confirm('run_now') });
     if (paused || ['running', 'queued', 'waiting'].includes(task.status)) {
       const action = paused ? 'resume' : 'pause';
       items.push({ key: action, label: t(action), icon: paused ? Play : Pause, onSelect: () => void command.send(task, action) });
