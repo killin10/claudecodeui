@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { resolveRelease, selectRelease, writeFileAtomic } from './layout.mjs';
+import { ensureSkillLink, resolveRelease, selectRelease, writeFileAtomic } from './layout.mjs';
 
 /** Caller holds the operation lock. The adapter owns all OS/database effects. */
 export async function activate(p, release, adapter, { rollback = false } = {}) {
@@ -57,4 +57,5 @@ export async function activate(p, release, adapter, { rollback = false } = {}) {
     await record('failed', { error: error.message });
     throw error;
   }
+  if (!rollback) await ensureSkillLink(p);
 }

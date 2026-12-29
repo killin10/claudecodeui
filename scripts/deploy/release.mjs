@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { exists, resolveRelease, runCommand, runtimeManifest, writeFileAtomic } from './layout.mjs';
+import { ensureSkillLink, exists, requireSkillFile, resolveRelease, runCommand, runtimeManifest, writeFileAtomic } from './layout.mjs';
 import { createServiceAdapter } from './service-manager.mjs';
 
 export async function copyReleaseFiles(source, release, envFile) {
@@ -16,12 +16,7 @@ export async function copyReleaseFiles(source, release, envFile) {
   }
   // Only ship this file. The recursive copy above follows nested symlinks.
   const skill = 'skills/cloudcli';
-  for (const dir of ['skills', skill]) {
-    if (!(await fs.lstat(path.join(source, dir))).isDirectory()) throw new Error(`Expected real Skill directory: ${dir}`);
-  }
-  const input = path.join(source, skill, 'SKILL.md');
-  const stat = await fs.lstat(input);
-  if (!stat.isFile() || !stat.size) throw new Error(`Expected nonempty regular Skill file: ${input}`);
+  const input = await requireSkillFile(source);
   await fs.mkdir(path.join(release, skill), { recursive: true });
   await fs.copyFile(input, path.join(release, skill, 'SKILL.md'), fs.constants.COPYFILE_EXCL);
 
@@ -150,6 +145,7 @@ export async function checkCurrentDeployment(p, source, runtime, options, depend
   // An unhealthy matching installation needs an explicit repair, not an
   // automatic restart loop on every resumed agent turn.
   await adapter.check(release);
+  await ensureSkillLink(p);
   console.log(`Already deployed and healthy: ${release}. No restart needed. Use --clean-install to rebuild explicitly.`);
   return true;
 }
@@ -249,10 +245,12 @@ export async function stageRelease(source, p, runtime, {
 
 export async function pruneReleases(p, keep = 3) {
   const protectedPaths = new Set([await resolveRelease(p), await resolveRelease(p, 'previous')]);
+  // Compare with resolveRelease's canonical paths even when HOME has an alias.
+  const releases = await fs.realpath(p.releases);
   const entries = [];
-  for (const entry of await fs.readdir(p.releases, { withFileTypes: true })) {
+  for (const entry of await fs.readdir(releases, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const dir = path.join(p.releases, entry.name);
+    const dir = path.join(releases, entry.name);
     if (!await exists(path.join(dir, 'release.json'))) continue;
     const metadata = JSON.parse(await fs.readFile(path.join(dir, 'release.json'), 'utf8'));
     if (metadata.id !== entry.name || !metadata.activatedAt) continue;

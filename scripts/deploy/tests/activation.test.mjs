@@ -58,6 +58,51 @@ async function fixture(t, { first = false, fail = false, changedSchema = false, 
   return { p, old, next, adapter, operations, checkSkill, running: () => running };
 }
 
+test('healthy first deployment installs the default Skill once and follows current', async t => {
+  const f = await fixture(t, { first: true });
+  const link = path.join(f.p.home, '.agents/skills/cloudcli');
+  const warn = t.mock.method(console, 'warn', () => {});
+  await activate(f.p, f.next, f.adapter);
+  assert.equal(await fs.readlink(link), path.join(f.p.root, 'current/skills/cloudcli'));
+  const original = await fs.lstat(link);
+  await activate(f.p, f.next, f.adapter);
+  assert.equal((await fs.lstat(link)).ino, original.ino);
+  assert.equal(warn.mock.callCount(), 0);
+  await selectRelease(f.p, 'current', f.old);
+  assert.equal(await fs.readFile(path.join(link, 'SKILL.md'), 'utf8'), 'old');
+});
+
+for (const [kind, name] of [
+  ['file', '.agents/skills/cloudcli'], ['directory', '.agents/skills/cloudcli'],
+  ['external', '.agents/skills/cloudcli'], ['dangling', '.agents/skills/cloudcli'],
+  ['external', '.agents'], ['external', '.agents/skills'],
+  ['file', '.agents'], ['file', '.agents/skills'],
+]) {
+  test(`deployment warns and preserves ${kind} at ${name}`, async t => {
+    const f = await fixture(t, { first: true });
+    const conflict = path.join(f.p.home, name);
+    const external = path.join(f.p.home, 'external');
+    await fs.mkdir(path.dirname(conflict), { recursive: true });
+    if (kind === 'file') await fs.writeFile(conflict, 'mine');
+    else if (kind === 'directory') await fs.mkdir(conflict);
+    else {
+      if (kind === 'external') await fs.mkdir(external);
+      await fs.symlink(external, conflict);
+    }
+    const warn = t.mock.method(console, 'warn', () => {});
+    await activate(f.p, f.next, f.adapter);
+    assert.equal(f.running(), f.next);
+    assert.ok(warn.mock.calls.some(({ arguments: [message] }) => message.includes(conflict) && /skill/i.test(message)));
+    if (kind === 'file') assert.equal(await fs.readFile(conflict, 'utf8'), 'mine');
+    else if (kind === 'directory') assert.deepEqual(await fs.readdir(conflict), []);
+    else {
+      assert.equal(await fs.readlink(conflict), external);
+      if (kind === 'external') assert.deepEqual(await fs.readdir(external), []);
+      else await assert.rejects(fs.lstat(external), { code: 'ENOENT' });
+    }
+  });
+}
+
 test('activation backs up stopped database and promotes current/previous only on success', async (t) => {
   const f = await fixture(t);
   await activate(f.p, f.next, f.adapter);
@@ -92,6 +137,7 @@ test('failed first install stops the service and removes the active link, keepin
   assert.equal(await resolveRelease(f.p), null);
   assert.equal((await fs.stat(f.next)).isDirectory(), true);
   await f.checkSkill(null);
+  await assert.rejects(fs.lstat(path.join(f.p.home, '.agents')), { code: 'ENOENT' });
 });
 
 test('backup failure restarts old service before changing current', async (t) => {

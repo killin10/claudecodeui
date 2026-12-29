@@ -68,7 +68,7 @@ test('release selection is atomic and refuses links outside owned releases', asy
   await assert.rejects(selectRelease(p, 'current', p.home), /outside/);
 });
 
-test('rollback, pruning and uninstall leave optional Skill links entirely user-managed', async t => {
+async function managementFixture(t) {
   const p = await fixture(t);
   await initialize(p, runtime);
   // Run the actual management entrypoint against a private copy with no OS service backend.
@@ -102,6 +102,11 @@ test('rollback, pruning and uninstall leave optional Skill links entirely user-m
     }
     return dir;
   }
+  return { p, release, manage };
+}
+
+test('rollback and pruning preserve Skill links; uninstall removes only the owned default', async t => {
+  const { p, release, manage } = await managementFixture(t);
   const a = await release('A');
   await release('B');
   await release('legacy');
@@ -116,8 +121,8 @@ test('rollback, pruning and uninstall leave optional Skill links entirely user-m
   }
   const foreign = path.join(p.home, '.agents/skills/foreign');
   await fs.writeFile(foreign, 'user data');
-  async function check(expected) {
-    for (const link of links) {
+  async function check(expected, remaining = links) {
+    for (const link of remaining) {
       assert.equal(await fs.readlink(link), source);
       const content = fs.readFile(path.join(link, 'SKILL.md'), 'utf8');
       if (expected) assert.equal(await content, expected);
@@ -137,10 +142,54 @@ test('rollback, pruning and uninstall leave optional Skill links entirely user-m
   assert.match(manage(['uninstall'], 1), /skill/i);
   await check('B');
   assert.match(manage(['uninstall', '--yes']), /skill/i);
-  await check(null);
+  const [managed, custom] = links;
+  await assert.rejects(fs.lstat(managed), { code: 'ENOENT' });
+  await check(null, [custom]);
   await initialize(p, runtime);
   await selectRelease(p, 'current', await release('reinstalled'));
-  await check('reinstalled');
+  await check('reinstalled', [custom]);
+});
+
+for (const kind of ['file', 'directory', 'relative', 'unnormalized', 'dangling', 'linked parent']) {
+  test(`uninstall leaves the default Skill alone: ${kind}`, async t => {
+    const { p, manage } = await managementFixture(t);
+    const link = path.join(p.home, '.agents/skills/cloudcli');
+    const parent = path.dirname(link);
+    const source = path.join(p.root, 'current/skills/cloudcli');
+    await fs.mkdir(parent, { recursive: true });
+    if (kind === 'file') await fs.writeFile(link, 'mine');
+    else if (kind === 'directory') await fs.mkdir(link);
+    else {
+      if (kind === 'linked parent') {
+        const external = path.join(p.home, 'external');
+        await fs.rename(parent, external);
+        await fs.symlink(external, parent);
+      }
+      const targets = {
+        relative: path.relative(parent, source),
+        unnormalized: source + '/.',
+        dangling: path.join(p.home, 'missing'),
+        'linked parent': source,
+      };
+      await fs.symlink(targets[kind], link);
+    }
+    const original = await fs.lstat(link);
+    assert.match(manage(['uninstall', '--yes']), /skill/i);
+    assert.equal((await fs.lstat(link)).ino, original.ino);
+    if (kind === 'file') assert.equal(await fs.readFile(link, 'utf8'), 'mine');
+  });
+}
+
+test('uninstall warns but completes if Skill ownership cannot be checked', { skip: process.getuid() === 0 }, async t => {
+  const { p, manage } = await managementFixture(t);
+  const parent = path.join(p.home, '.agents');
+  await fs.mkdir(parent, { mode: 0o000 });
+  try {
+    assert.match(manage(['uninstall', '--yes']), /EACCES/);
+    await assert.rejects(fs.lstat(p.releases), { code: 'ENOENT' });
+  } finally {
+    await fs.chmod(parent, 0o700);
+  }
 });
 
 test('deployment lock prevents overlap, supports named locks, and is released on failure', async (t) => {

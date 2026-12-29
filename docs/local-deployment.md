@@ -76,6 +76,7 @@ Linux 首次部署前需以普通用户 SSH 登录，并执行 `sudo loginctl en
 | `~/.local/share/cloudcli/releases/<id>` | 独立构建产物及生产依赖 |
 | `~/.local/share/cloudcli/current` | 当前版本链接 |
 | `~/.local/share/cloudcli/previous` | 前一个成功版本链接 |
+| `~/.agents/skills/cloudcli` | 自动维护的默认 Skill 软链，随 `current` 切换 |
 | `~/.local/share/cloudcli/bin/cloudcli-service` | 与仓库无关的服务管理入口 |
 | `~/.local/share/cloudcli/backups` | 部署前 SQLite 一致性备份 |
 | `~/.local/share/cloudcli/run` | 操作锁和最近切换记录 |
@@ -107,16 +108,20 @@ SERVER_PORT=3001
 
 ## CloudCLI Skill
 
-部署只把 `skills/cloudcli/SKILL.md` 打入版本，不会扫描、创建或修复用户的 Skill 链接。新版本缺少文件或路径中有软链时，暂存失败，不进入停服步骤。
+`npm run deploy:local` 在服务通过健康检查后自动创建 `~/.agents/skills/cloudcli`，指向 `~/.local/share/cloudcli/current/skills/cloudcli` 的绝对路径，无需再手动安装。重复部署会保留相同的软链。即使版本未变、不需重启，也会补建缺失的链接。
 
-先用 `type -a cloudcli` 区分本机版与 npm 版。若已有另一份同用途的 Skill，先通过原安装方式退出管理，避免重复加载。用当前用户执行：
+安装器逐级创建缺失的 `~/.agents` 和 `~/.agents/skills` 目录。如果其中一级是软链或非目录，或默认位置已有文件、目录、其他软链（包括断链），安装器会在日志中指出冲突路径并跳过，不覆盖原有内容，也不影响服务上线。核实并自行处理冲突后，可重新运行部署命令。新版本缺少 `skills/cloudcli/SKILL.md`、文件为空或路径中有软链时，构建产物不合格，仍会在停服前报错。
+
+如需查看来源或另外安装到自定义路径，先用 `type -a cloudcli` 区分本机版与 npm 版，再以当前用户执行：
 
 ```bash
 ~/.local/bin/cloudcli skill path
-~/.local/bin/cloudcli skill install
+~/.local/bin/cloudcli skill install --target "$HOME/my-agent/skills/cloudcli"
 ```
 
-第一条只输出 `~/.local/share/cloudcli/current/skills/cloudcli` 的绝对路径。第二条首次创建 `~/.agents/skills/cloudcli`，指向上述稳定路径而非某次构建目录。保留输出，供日后核对。若用自定义目录，改用 `~/.local/bin/cloudcli skill install --target "$HOME/my-agent/skills/cloudcli"`，指定 HOME 内、部署根和包目录外的最终链接。自定义父目录须已存在。父路径不能含软链。只有完全相同的有效链接能重复安装，其他占位一律保留并报错。不要用 sudo。
+第一条只输出来源目录。第二条创建额外的软链，不改变默认链接。目标须是 HOME 内、部署根和包目录外的最终链接路径。自定义父目录须已存在，父路径不能含软链。保留输出，供日后核对。
+
+全局 npm 用户仍可用 `cloudcli skill install` 手动安装到默认位置。手动安装（包括 `--target`）只接受完全相同的有效链接，遇到其他占位会保留原状并报错。不要用 sudo。
 
 安装不更改 Agent 的发现配置。请在新会话中核对来源，旧会话可能已缓存内容。全局 npm 包则跟随同一前缀内的升级。切换前缀或发行方式前，按[移除说明](../README.md#cloudcli-agent-skill)核实原链接后再换源。
 
@@ -175,7 +180,9 @@ macOS 另有 `run/deployment-submit.lock` 保护任务提交，处理残留锁�
 
 ## 卸载
 
-如已启用 Skill，先核对每个默认或自定义路径的父目录、`test -L` 和 `readlink` 原文。只在与安装时保存的绝对来源完全一致且确认要移除时，才对链接本身执行 `unlink`。不要加尾随斜杠或递归删除。来源无法确认时保留。卸载不会代删链接，残留链接会断开，在原路径重装后可恢复。
+卸载会自动清理受管的 `~/.agents/skills/cloudcli`。只有两级父目录都是真实目录，且链接原文与 `~/.local/share/cloudcli/current/skills/cloudcli` 展开后的绝对路径完全相同，才算受管。手动创建的相同链接也会被清理。其他文件、目录、软链和自定义 `--target` 路径不受影响。
+
+自定义链接在卸载后可能断开。如需移除，先核对父目录、`test -L` 和 `readlink` 原文。只在与安装时保存的绝对来源完全一致且确认要移除时，才对链接本身执行 `unlink`。不要加尾随斜杠或递归删除。来源无法确认时保留。
 
 ```bash
 ~/.local/share/cloudcli/bin/cloudcli-service uninstall --yes

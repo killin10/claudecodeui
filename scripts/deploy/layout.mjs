@@ -19,6 +19,7 @@ export function paths(home, platform = process.platform) {
     serviceFile: path.join(home, platform === 'linux' ? '.config/systemd/user/local.cloudcli.service' : 'Library/LaunchAgents/local.cloudcli.plist'),
     plist: path.join(home, 'Library/LaunchAgents/local.cloudcli.plist'),
     cliLink: path.join(home, '.local/bin/cloudcli'),
+    skillLink: path.join(home, '.agents/skills/cloudcli'),
     env: path.join(config, 'server.env'), service: path.join(config, 'service.json'),
   };
 }
@@ -71,6 +72,49 @@ export async function inspectCliLink(p) {
   const stat = await fs.lstat(file);
   const owned = stat.isSymbolicLink() && path.resolve(path.dirname(file), await fs.readlink(file)) === target;
   return { file, target, exists: true, owned };
+}
+
+export async function inspectSkillLink(p, { createParents = false } = {}) {
+  const file = p.skillLink;
+  const target = path.join(p.root, 'current/skills/cloudcli');
+  const missing = { file, target, exists: false, owned: false };
+  // Never inspect or remove a link through a redirected parent, even on uninstall.
+  for (const dir of [path.join(p.home, '.agents'), path.dirname(file)]) {
+    if (!await exists(dir)) {
+      if (!createParents) return missing;
+      await fs.mkdir(dir, { mode: 0o700 });
+    }
+    if (!(await fs.lstat(dir)).isDirectory()) return { ...missing, unsafeParent: dir };
+  }
+  if (!await exists(file)) return missing;
+  const stat = await fs.lstat(file);
+  const owned = stat.isSymbolicLink() && (await fs.readlink(file)) === target;
+  return { file, target, exists: true, owned };
+}
+
+export async function requireSkillFile(root) {
+  for (const dir of ['skills', 'skills/cloudcli']) {
+    const file = path.join(root, dir);
+    if (!(await fs.lstat(file)).isDirectory()) throw new Error(`Expected real Skill directory: ${file}`);
+  }
+  const file = path.join(root, 'skills/cloudcli/SKILL.md');
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || !stat.size) throw new Error(`Expected nonempty regular Skill file: ${file}`);
+  return file;
+}
+
+// Only called under the deployment lock after current has passed health checks.
+export async function ensureSkillLink(p) {
+  try {
+    await requireSkillFile(path.join(p.root, 'current'));
+    const link = await inspectSkillLink(p, { createParents: true });
+    if (link.owned) return;
+    if (link.unsafeParent) throw new Error(`Expected a real directory: ${link.unsafeParent}`);
+    if (link.exists) throw new Error(`Refusing to overwrite ${link.file}`);
+    await fs.symlink(link.target, link.file);
+  } catch (error) {
+    console.warn(`[deploy] WARNING: Skipped CloudCLI Skill link at ${p.skillLink}: ${error.message}. Check the path and retry deployment or use cloudcli skill install --target <path>.`);
+  }
 }
 
 export async function assertOwned(p) {

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertOwned, exists, inspectCliLink, paths, readConfig, resolveRelease, runCommand, withLock } from './layout.mjs';
+import { assertOwned, exists, inspectCliLink, inspectSkillLink, paths, readConfig, resolveRelease, runCommand, withLock } from './layout.mjs';
 import {
   assertOutsideService,
   createServiceAdapter,
@@ -50,7 +50,7 @@ async function main() {
     const current = await resolveRelease(p);
     const adapter = await createServiceAdapter(p);
     if (command === 'uninstall') {
-      if (argument !== '--yes') throw new Error('Verify and remove any Skill links you installed first, then use uninstall --yes. Configuration, logs, backups and ~/.cloudcli data are retained.');
+      if (argument !== '--yes') throw new Error('Check any custom Skill links you installed first, then use uninstall --yes. Configuration, logs, backups and ~/.cloudcli data are retained.');
       await adapter.stop();
       await disableService(p);
       await removeService(p);
@@ -58,6 +58,12 @@ async function main() {
       for (const name of ['current', 'previous']) await fs.rm(path.join(p.root, name), { force: true });
       const cliLink = await inspectCliLink(p);
       if (cliLink.owned) await fs.rm(cliLink.file);
+      try {
+        const skillLink = await inspectSkillLink(p);
+        if (skillLink.owned) await fs.rm(skillLink.file);
+      } catch (error) {
+        console.warn(`[cloudcli] Could not clean up Skill link at ${p.skillLink}: ${error.message}. Check it manually.`);
+      }
       for (const dir of [p.bin, p.releases]) await fs.rm(dir, { recursive: true, force: true });
       console.log('Service and releases removed. Configuration, logs, backups and application data retained. Check for dangling Skill links you installed manually.');
       return;
