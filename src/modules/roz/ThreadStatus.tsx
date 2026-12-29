@@ -27,9 +27,9 @@ export function ThreadStatus(props: { variant?: 'sidebar'; id: string } | {
     </span>
   );
   const label = waiting || (unread ? t('unread') : running);
-  if (!label) return null;
+  if (!label) return <span aria-hidden="true" className="size-2 shrink-0" />;
   const color = waiting ? 'bg-amber-500'
     : unread ? 'bg-teal-600 dark:bg-teal-400' : 'bg-purple-500 dark:bg-purple-400';
   return <span role="img" aria-label={label} title={label}
-    className={`absolute start-0 top-1/2 h-2 w-2 -translate-x-1 -translate-y-1/2 rounded-full motion-safe:animate-pulse rtl:translate-x-1 ${color}`} />;
+    className={`h-2 w-2 shrink-0 rounded-full motion-safe:animate-pulse ${color}`} />;
 }

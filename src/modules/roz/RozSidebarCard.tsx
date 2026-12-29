@@ -75,7 +75,8 @@ function SidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardPro
         title={description}
         aria-label={title}
         aria-description={description}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
+        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all
+          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700/80 dark:focus-visible:outline-teal-400/70 ${
           isActive
             ? 'bg-card shadow-sm ring-1 ring-teal-600/45 dark:ring-teal-400/45'
             : 'hover:bg-card/80'
@@ -100,34 +101,33 @@ function SidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardPro
     );
   }
 
-  const surface =
-    overview.visualState === 'attention'
-      ? isActive
-        ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
-        : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
-      : isActive
-        ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
-        : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
   const subtitleTone =
     overview.visualState === 'attention'
       ? 'text-amber-700 dark:text-amber-300'
       : 'text-muted-foreground';
 
+  // Keep the current link tinted even when the global touch hover reset forces inherited colors.
   return (
-    <div className={className}>
-      <div className="relative">
+    <div className={`overflow-hidden rounded-xl border border-border/80 bg-card/65
+      [&_:focus-visible]:outline [&_:focus-visible]:outline-2 [&_:focus-visible]:-outline-offset-2
+      [&_:focus-visible]:outline-teal-700/80 dark:[&_:focus-visible]:outline-teal-400/70
+      [&_a[aria-current=page]]:!bg-teal-600/10 [&_a[aria-current=page]]:!text-teal-800
+      dark:[&_a[aria-current=page]]:!bg-teal-400/15 dark:[&_a[aria-current=page]]:!text-teal-200 ${className}`}>
+      <div className="relative rounded-t-[11px] only:rounded-b-[11px]">
         <Link
           {...MAIN_LINK}
           aria-current={isActive ? 'page' : undefined}
           aria-label={title}
           aria-description={tooltip}
           title={tooltip}
-          className={`group flex w-full items-center gap-2.5 rounded-xl border py-2 pe-11 ps-2.5 transition-all duration-150 ${surface}`}
+          className={`flex w-full items-center gap-2.5 rounded-[inherit] py-2 pe-11 ps-2.5 transition-colors ${
+            isActive ? 'ring-1 ring-inset ring-teal-600/30 dark:ring-teal-400/30' : 'text-foreground hover:bg-card'
+          }`}
         >
           <RozAvatar state={overview.visualState} size="md" />
           <div className="min-w-0 flex-1 text-left">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-sm font-semibold tracking-tight text-foreground">
+              <span className="truncate text-sm font-semibold tracking-tight">
                 {title}
               </span>
               {overview.unread && <RozMessageDot />}

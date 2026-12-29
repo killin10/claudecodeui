@@ -198,14 +198,15 @@ it('avoids duplicate replying dots but shows active tasks only inside the header
   expect(idle.container.querySelector('[class*="animate-pulse"]')).toBeNull();
   expect(screen.queryByRole('button', { name: 'statusActive' })).toBeNull();
   const [expandedCard] = screen.getAllByRole('link', { name: '小维' });
-  expect(expandedCard.className).toContain('border-teal-600/45');
+  expect(expandedCard.getAttribute('aria-current')).toBe('page');
+  expect(expandedCard.classList.contains('ring-inset')).toBe(true);
   idle.unmount();
 
   const unselected = mount('/projects/demo');
   await waitFor(() => expect(screen.getAllByRole('link', { name: '小维' }).filter(link => link.hasAttribute('aria-description'))).toHaveLength(3));
   const [unselectedCard] = screen.getAllByRole('link', { name: '小维' });
-  expect(unselectedCard.className).not.toContain('border-teal-600/45');
-  expect(unselectedCard.className).toContain('border-border/80');
+  expect(unselectedCard.hasAttribute('aria-current')).toBe(false);
+  expect(unselectedCard.classList.contains('ring-inset')).toBe(false);
   unselected.unmount();
 
   fixture.busy.add('main');
@@ -280,14 +281,27 @@ it.each([0, 4, 6])('shows a compact sidebar for %i active topics', async count =
   if (count) await screen.findByTitle('Topic 0');
   expect(screen.queryAllByRole('link', { name: /Topic/ })).toHaveLength(Math.min(count, 4));
   expect(fixture.titles).toHaveBeenCalledTimes(count ? 1 : 0);
-  expect(!!screen.queryByRole('navigation', { name: 'threadList' })).toBe(count > 0);
+  const main = screen.getAllByRole('link', { name: '小维' })[0];
+  const card = main.closest('.border.rounded-xl');
+  expect(card).toBeTruthy();
+  const list = screen.queryByRole('navigation', { name: 'threadList' });
+  expect(!!list).toBe(count > 0);
+  expect(card?.querySelector('.border-t')).toBe(list);
   expect(!!screen.queryByText('threadExpand')).toBe(count > 4);
   if (!count) return;
   expect(screen.getAllByText('9+').length).toBeGreaterThanOrEqual(2);
   if (count > 4) {
     fireEvent.click(screen.getByText('threadExpand'));
+    expect(screen.getByTitle('Topic 5')).toBeTruthy();
+    fireEvent.click(screen.getByText('threadCollapse'));
+    expect(screen.queryByTitle('Topic 5')).toBeNull();
+    fireEvent.click(screen.getByText('threadExpand'));
     fireEvent.click(screen.getByTitle('Topic 5'));
+    expect(card?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(screen.getByTitle('Topic 5').getAttribute('aria-current')).toBe('page');
+    fireEvent.click(main);
+    expect(card?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(main.getAttribute('aria-current')).toBe('page');
   }
 });
 
