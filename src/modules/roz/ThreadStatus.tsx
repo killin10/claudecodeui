@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next';
 
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
-import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 
-/** Shared by the sidebar and conversation menu. Unread is independent of waiting/running. */
+/** SidebarThreads shows the highest-priority state. The conversation menu shows all states. */
 export function ThreadStatus(props: { variant?: 'sidebar'; id: string } | {
   variant: 'menu'; id?: string; main: { pending: number; running: number };
 }) {
@@ -27,11 +26,10 @@ export function ThreadStatus(props: { variant?: 'sidebar'; id: string } | {
         {waiting}</span>}
     </span>
   );
-  return <>
-    {waiting ? <span role="img" aria-label={waiting} title={waiting}
-      className="grid size-3.5 shrink-0 place-items-center rounded-full bg-amber-500 text-[10px] font-bold leading-none text-amber-950 dark:bg-amber-400">!</span>
-      : running && <span role="img" aria-label={running} title={running}
-        className="size-3 shrink-0 rounded-full border-2 border-teal-600 border-r-transparent motion-safe:animate-spin dark:border-teal-400 dark:border-r-transparent" />}
-    {unread && <RozMessageDot />}
-  </>;
+  const label = waiting || (unread ? t('unread') : running);
+  if (!label) return null;
+  const color = waiting ? 'bg-amber-500'
+    : unread ? 'bg-teal-600 dark:bg-teal-400' : 'bg-purple-500 dark:bg-purple-400';
+  return <span role="img" aria-label={label} title={label}
+    className={`absolute start-0 top-1/2 h-2 w-2 -translate-x-1 -translate-y-1/2 rounded-full motion-safe:animate-pulse rtl:translate-x-1 ${color}`} />;
 }

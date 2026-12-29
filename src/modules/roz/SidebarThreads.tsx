@@ -55,21 +55,23 @@ export function SidebarThreads() {
   if (!items.length && !active?.failed) return null;
   const more = items.length - PREVIEW_SIZE;
   const shown = expanded || hiddenSelection;
-  return <nav aria-label={t('threadList')} className="mt-1 max-h-[min(26dvh,18rem)] overflow-y-auto overscroll-contain text-xs">
+  // Match the project tree's root row (41px, plus 6px on desktop) inside the 12px header inset.
+  // Keep the dot's overhang inside the scrolling nav.
+  return <nav aria-label={t('threadList')} className="mt-1 max-h-[min(26dvh,18rem)] overflow-y-auto overscroll-contain ps-[29px] text-xs md:ps-[35px]">
     {(shown ? items : items.slice(0, PREVIEW_SIZE)).map(item => {
       const chosen = current === item.id;
       return <Link key={item.id} title={item.title} ref={chosen ? selected : undefined}
         to={'/roz?thread=' + item.id} state={{ rozChat: true }} aria-current={chosen ? 'page' : undefined}
-        className={'flex min-h-8 items-center gap-2 rounded-lg pe-2 ps-5 focus-visible:outline-offset-[-2px] ' +
+        className={'relative flex min-h-8 items-center rounded-lg pe-2 ps-3 focus-visible:outline-offset-[-2px] ' +
           (chosen ? 'bg-teal-600/10 font-semibold text-teal-800 dark:bg-teal-400/15 dark:text-teal-200'
             : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
-        <bdi className="min-w-0 flex-1 truncate">{item.title}</bdi>
         <ThreadStatus id={item.id} />
+        <bdi className="min-w-0 flex-1 truncate">{item.title}</bdi>
       </Link>;
     })}
     {more > 0 && !hiddenSelection && <button type="button" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}
-      className="flex min-h-8 w-full items-center gap-1 rounded-lg ps-5 text-muted-foreground hover:bg-muted hover:text-foreground">
+      className="flex min-h-8 w-full items-center gap-1 rounded-lg ps-3 text-muted-foreground hover:bg-muted hover:text-foreground">
       <ChevronDown size={13} className={expanded ? 'rotate-180' : ''} />
       {expanded ? t('threadCollapse') : t('threadExpand', { count: more })}
     </button>}

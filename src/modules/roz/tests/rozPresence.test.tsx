@@ -267,17 +267,35 @@ it.each([0, 4, 6])('shows a compact sidebar for %i active topics', async count =
   expect(!!screen.queryByRole('navigation', { name: 'threadList' })).toBe(count > 0);
   expect(!!screen.queryByText('threadExpand')).toBe(count > 4);
   if (!count) return;
-  const first = within(screen.getByTitle('Topic 0'));
-  expect(first.getByRole('img', { name: 'statusWaiting' })).toBeTruthy();
-  expect(first.getByRole('img', { name: 'unread' })).toBeTruthy();
-  expect(first.queryByRole('img', { name: 'statusActive' })).toBeNull();
-  expect(within(screen.getByTitle('Topic 1')).getByRole('img', { name: 'statusActive' })).toBeTruthy();
   expect(screen.getAllByText('9+').length).toBeGreaterThanOrEqual(2);
   if (count > 4) {
     fireEvent.click(screen.getByText('threadExpand'));
     fireEvent.click(screen.getByTitle('Topic 5'));
     expect(screen.getByTitle('Topic 5').getAttribute('aria-current')).toBe('page');
   }
+});
+
+it('shows one sidebar pulse per topic, prioritizing waiting over unread over running', async () => {
+  const rows = active(4);
+  rows[1].latestId = 3;
+  rows[3].running = 0;
+  mount('/workspace');
+  await screen.findByTitle('Topic 0');
+  for (const [title, label, colors] of [
+    ['Topic 0', 'statusWaiting', ['bg-amber-500']],
+    ['Topic 1', 'unread', ['bg-teal-600', 'dark:bg-teal-400']],
+    ['Topic 2', 'statusActive', ['bg-purple-500', 'dark:bg-purple-400']],
+  ] as const) {
+    const row = within(screen.getByTitle(title));
+    const indicator = row.getByRole('img');
+    expect(indicator.getAttribute('aria-label')).toBe(label);
+    expect(indicator.title).toBe(label);
+    expect(indicator.textContent).toBe('');
+    expect([...indicator.classList]).toEqual(expect.arrayContaining([
+      'h-2', 'w-2', 'rounded-full', 'motion-safe:animate-pulse', ...colors,
+    ]));
+  }
+  expect(within(screen.getByTitle('Topic 3')).queryByRole('img')).toBeNull();
 });
 
 it('shares deduplicated pages with the menu, refreshes once and retains titles offline', async () => {
@@ -291,6 +309,10 @@ it('shares deduplicated pages with the menu, refreshes once and retains titles o
   const dialog = within(screen.getByRole('dialog'));
   const sidebar = within(screen.getByRole('navigation', { name: 'threadList' }));
   expect(dialog.getAllByRole('button', { name: /Topic/ })).toHaveLength(6);
+  const entry = within(dialog.getByRole('button', { name: /Topic 0/ }));
+  expect(entry.getByText('statusWaiting')).toBeTruthy();
+  expect(entry.getByText('unread')).toBeTruthy();
+  expect(entry.getByText('statusActive')).toBeTruthy();
   rows[0].pending = 0;
   emit('roz_task_event');
   await waitFor(() => expect(within(sidebar.getByTitle('Topic 0')).queryByRole('img', { name: 'statusWaiting' })).toBeNull());
