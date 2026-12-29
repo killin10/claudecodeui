@@ -111,6 +111,15 @@ test('reviewers must request a specific rewrite when readability impairs underst
   assert.match(review, /obscures meaning, call request_changes.*what to rewrite and how/);
 });
 
+test('reviewers judge complexity against the target scenario and escalate conflicting premises', () => {
+  const review = rozInstructions('task', true);
+  assert.match(review, /design proposals and implementations, judge proportionality.*deployment and trust model.*effort budget/);
+  assert.match(review, /Call request_changes if the work over-engineers.*hypothetical threats.*premature generality.*unnecessary abstractions.*simpler industry-standard approach/);
+  assert.match(review, /block only on defects that matter in the target scenario.*do not push.*heavy frameworks, extra tables, or multi-tenant controls/);
+  assert.match(review, /theoretical edge cases.*note those briefly in approve_review instead/);
+  assert.match(review, /task premise.*disproportionate complexity or conflicts with the user’s real goal, call escalate_to_user.*scope trade-off/);
+});
+
 test('Side Chat links task receipts without granting Main-only operations', () => {
   const prompt = rozInstructions('', false, true);
   assert.ok(prompt.includes('Tell the user what was accepted and when it takes effect. Link tasks using [title](/roz/tasks/id) with the receipt ID.'));
