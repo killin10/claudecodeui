@@ -1706,6 +1706,7 @@ describe('roz UI', () => {
       { ...base, id: 7, kind: 'question' },
       { ...base, id: 8, kind: 'system' },
       { ...base, id: 9, task: 'deleted', kind: 'issue', deleted: 1 },
+      { ...base, id: 10, task: 'closed', kind: 'question', interaction: { status: 'cancelled' } },
     ];
     rozApi.events.mockResolvedValue(Response.json(events.reverse()));
     rozApi.settings.mockImplementation(async () => Response.json({}));
@@ -1726,7 +1727,7 @@ describe('roz UI', () => {
     </MemoryRouter>);
     const rows = await view.findAllByTestId('event');
     expect(rows.map(row => row.dataset.notification)).toEqual([
-      'progress', 'delivery', 'error', 'error', 'error', 'progress', 'question', undefined, undefined,
+      'progress', 'delivery', 'error', 'error', 'error', 'progress', 'question', undefined, undefined, 'progress',
     ]);
   });
 

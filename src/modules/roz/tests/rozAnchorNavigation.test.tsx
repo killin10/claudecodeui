@@ -445,16 +445,18 @@ it('a task-only invalidation refreshes the old delivery even without a newer eve
   expect(screen.queryByText('Continue 40')).toBeNull();
 });
 
-it('refreshes a pending card behind the event cursor after a text reply', async () => {
-  const form = { purpose: 'draft', revision: 3, questionId: 'run' };
-  let answered = false;
+it.each([true, false])('refreshes a question behind the cursor after a text reply (form: %s)', async hasForm => {
+  const form = hasForm ? { purpose: 'draft', revision: 3, questionId: 'run' } : undefined;
+  const pending = { ...events[1], form, interaction: { status: 'pending' } };
+  const answered = { ...events[1], answered: true, interaction: { status: 'answered', body: 'From chat' } };
   vi.mocked(api.roz.events).mockImplementation(async (after, options) => Response.json(
-    !after ? [events[0], { ...events[1], form }] : options?.through === 30 ? [{ ...events[1], answered }] : []));
+    !after ? [events[0], pending] : options?.through === 30 ? [answered] : []));
   await mount();
-  await screen.findByText('Approve draft');
-  answered = true;
+  await screen.findByText(hasForm ? 'Approve draft' : 'Question 30');
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_task_event' })));
-  await screen.findByText('Replied');
+  await screen.findByText('From chat');
+  expect(screen.getAllByText('Replied')).toHaveLength(2);
+  expect(document.getElementById('roz-event-30')?.textContent).not.toContain('Needs your reply');
   expect(screen.queryByText('Approve draft')).toBeNull();
 });
 

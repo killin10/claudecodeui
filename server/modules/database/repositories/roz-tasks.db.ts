@@ -18,7 +18,8 @@ import { rozThreadsDb } from './roz-threads.db.js';
 
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
 type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'> & {
-  interactionStatus: string | null;
+  interactionStatus: NonNullable<RozTaskEvent['interaction']>['status'] | null;
+  resolutionJson: string | null;
   formJson: string | null;
   nextStepsJson: string | null;
   revision: number;
@@ -1187,6 +1188,8 @@ export const rozTasksDb = {
            m.role AS kind,
            i.prompt AS question,
            i.status AS interactionStatus,
+           CASE WHEN t.deletion=0 AND m.role='question' AND i.task_id=t.id AND i.kind='question'
+             AND i.status<>'pending' THEN i.resolution_json END AS resolutionJson,
            CASE WHEN i.status='pending' OR m.next_steps_json IS NOT NULL THEN t.revision ELSE 0 END AS revision,
            CASE WHEN m.next_steps_json IS NOT NULL AND m.role='delivery'
              AND t.deletion=0 AND t.status='completed' AND t.origin_thread_id IS m.thread_id

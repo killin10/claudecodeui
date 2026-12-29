@@ -96,11 +96,71 @@ it('requires a separate submit for task radio choices, then retries the same app
   fireEvent.click(approve);
   await screen.findByText('offline');
   fireEvent.click(approve);
-  await screen.findByText('Replied');
+  await screen.findByText('Extra');
+  expect(screen.getAllByText('Approved')).toHaveLength(2);
+  expect(screen.queryByText('Needs your reply')).toBeNull();
   expect(command.mock.calls[0]).toEqual(['t', { revision: 3, questionId: 'q', action: 'approve_draft', approve: true, body: 'Extra', requestId: expect.any(String) }]);
   expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
   expect(screen.queryByRole('radio')).toBeNull();
 });
+
+it('switches the whole card after submission, preserving choice order, plain text and server precedence', async () => {
+  vi.spyOn(api.roz, 'taskCommand').mockResolvedValue(Response.json({}));
+  const renderCard = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} onReply={vi.fn()} /></MemoryRouter>;
+  const { container, rerender } = render(renderCard({
+    ...event, form: { ...event.form!, choices: { ...choices, mode: 'multiple' } },
+  }));
+  expect(screen.getByText('Needs your reply').className).toContain('amber');
+  expect(container.firstElementChild?.className).toContain('border-s-amber');
+  expect(screen.getByText('Reply to task').className).toContain('bg-amber');
+  const boxes = screen.getAllByRole('checkbox');
+  fireEvent.click(boxes[1]);
+  fireEvent.click(boxes[0]);
+  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: '  <img src=x>  ' } });
+  fireEvent.click(screen.getByText('Send feedback'));
+  await screen.findByText('A、B <img src=x>');
+  expect(container.querySelector('img, form')).toBeNull();
+  expect(screen.getAllByText('Replied')).toHaveLength(2);
+  expect(container.innerHTML).not.toContain('amber');
+  expect(screen.getByText('Reply to task')).toBeTruthy();
+  rerender(renderCard({ ...event, form: undefined, answered: true, interaction: { status: 'answered', body: 'Server reply' } }));
+  expect(screen.getByText('Server reply')).toBeTruthy();
+  expect(screen.queryByText(/img src/)).toBeNull();
+  rerender(renderCard({ ...event, id: 10 }));
+  expect(screen.getByText('Needs your reply')).toBeTruthy();
+});
+
+it('folds long plain text, and falls back to the old boolean when no reply was stored', () => {
+  const body = 'a'.repeat(600) + 'tail';
+  const card = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} /></MemoryRouter>;
+  const { rerender } = render(card({ ...event, form: undefined, interaction: { status: 'approved', body } }));
+  const expand = screen.getByRole('button', { name: 'Show full text' });
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(expand);
+  expect(screen.getByText(body)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+  rerender(card({ ...event, form: undefined, answered: true }));
+  expect(screen.getAllByText('Replied')).toHaveLength(2);
+  expect(screen.queryByText(/tail/)).toBeNull();
+});
+
+it('keeps unsent text separate from a question cancelled elsewhere', () => {
+  const card = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} /></MemoryRouter>;
+  const { rerender } = render(card(event));
+  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: 'Unsent draft' } });
+  rerender(card({ ...event, form: undefined, interaction: { status: 'cancelled' } }));
+  expect(screen.getByRole('alert').textContent).toContain('Unsent draft');
+  expect(screen.queryByText('Replied')).toBeNull();
+});
+
+it.each([['rejected', 'Rejected'], ['expired', 'Expired'], ['cancelled', 'Cancelled'], ['verified', 'Verified']] as const)(
+  'does not prompt again for a %s question', (status, label) => {
+    const { container } = render(<MemoryRouter><RozTaskEventCard event={{ ...event, interaction: { status } }} /></MemoryRouter>);
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    expect(container.querySelector('form')).toBeNull();
+    expect(container.innerHTML).not.toContain('amber');
+  },
+);
 
 it.each(['single', 'multiple'] as const)('sends %s feedback without an approval and keeps a conflict copy', async mode => {
   const command = vi.spyOn(api.roz, 'taskCommand').mockResolvedValue(Response.json({ error: 'stale' }, { status: 409 }));

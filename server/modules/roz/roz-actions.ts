@@ -172,7 +172,7 @@ function replyFromCard(owner: number, taskId: string, input: Record<string, unkn
   if (!Array.isArray(ids) || ids.length > (form.choices?.mode === 'multiple' ? 6 : 1) ||
       new Set(ids).size !== ids.length || ids.some(id => !form.choices?.items.some(item => item.id === id)))
     throw new RozError('invalidResult');
-  const body = approve ? text || '评审通过，批准当前草稿。' : rozChoiceAnswer(form.choices, ids, text);
+  const body = approve ? text : rozChoiceAnswer(form.choices, ids, text);
   rozService.reply(owner, taskId, { revision, questionId, body, ...(approve && { approve: true }) });
   return rozService.task(owner, taskId);
 }

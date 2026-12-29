@@ -33,7 +33,9 @@ export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0, a
     // Coalesce invalidations that arrive while paging, even before the affected row is loaded.
     const changed = new Set<string>();
     const rows = new Map<number, RozTaskEvent>();
-    const actionable = (row: RozTaskEvent) => row.form || (row.nextSteps?.length && row.id > watermarkRef.current);
+    // Conversational questions (e.g. review escalations) can be answered without ever having a form.
+    const actionable = (row: RozTaskEvent) => row.interaction?.status === 'pending' || row.form ||
+      (row.nextSteps?.length && row.id > watermarkRef.current);
     async function load(watermark?: number, task = '') {
       through = Math.max(through, watermark ?? 0);
       if (watermark === undefined) {
@@ -55,7 +57,7 @@ export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0, a
               if (signal.aborted) return;
               // A missing row is not proof of an answer. Disable only that stale card.
               rows.set(row.id, current?.id === row.id && current.run === row.run && current.task === row.task &&
-                current.kind === row.kind ? current : { ...row, form: undefined, nextSteps: undefined });
+                current.kind === row.kind ? current : { ...row, form: undefined, interaction: undefined, nextSteps: undefined });
             }
           }
           const page = await readApiJson<RozTaskEvent[]>(await api.roz.events(cursor, { threadId, signal }));

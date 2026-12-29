@@ -731,6 +731,9 @@ export type RozTaskEvent = {
   question?: string | null;
   /** Only projected for the current, writable version of an executor question. */
   form?: { questionId: string; revision: number; purpose: 'clarify' | 'draft'; choices?: RozChoices };
+  /** Original question state, independent of whether a clickable form is available. */
+  interaction?: { status: 'pending' | 'answered' | 'approved' | 'rejected' | 'expired' | 'verified' | 'cancelled'; body?: string };
+  /** Legacy flag for answers and approvals only. */
   answered?: boolean;
   filesReported?: number;
   files?: RozOutputFile[];

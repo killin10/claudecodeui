@@ -108,6 +108,17 @@ function questionForm(json: string | null, questionId: string, revision: number,
   }
 }
 
+// Expose only the user's text. Old or damaged receipts must not hide the stored status.
+function questionReply(json: string | null) {
+  if (!json) return;
+  try {
+    const body = JSON.parse(json)?.body;
+    if (typeof body === 'string') return body.trim();
+  } catch {
+    return;
+  }
+}
+
 function deliverySteps(json: string, revision: number) {
   try {
     const value = JSON.parse(json);
@@ -145,12 +156,16 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     list.push(outputFileView(file));
     filesByEntry.set(file.timelineEntryId, list);
   }
-  return rows.map(({ interactionStatus, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+  return rows.map(({ interactionStatus, resolutionJson, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+    const body = questionReply(resolutionJson);
     const nextSteps = !archived && nextStepsJson ? deliverySteps(nextStepsJson, revision) : undefined;
     const form = !archived && row.kind === 'question' && questionForm(formJson, row.run, revision, sourceRevision, gated);
     return {
       ...row,
       ...(form && { form }),
+      ...(row.kind === 'question' && interactionStatus && {
+        interaction: { status: interactionStatus, ...(body && { body }) },
+      }),
       ...(nextSteps?.length && { nextSteps }),
       ...((interactionStatus === 'answered' || interactionStatus === 'approved') && { answered: true }),
       artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],

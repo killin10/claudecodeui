@@ -7,8 +7,10 @@ import { createClientToken } from '@/shared/utils';
 import { rozChoiceAnswer, type RozTaskEvent } from '@shared/roz';
 
 /** RozTaskEventCard keys this by the immutable event, never by the task's current question. */
-export function TaskQuestion({ event, onRefresh, disabled }: {
+export function TaskQuestion({ event, onRefresh, disabled, resultLabel, replyBody, onResolved }: {
   event: RozTaskEvent; onRefresh?: () => void; disabled?: boolean;
+  resultLabel?: string; replyBody?: string;
+  onResolved: (value: NonNullable<RozTaskEvent['interaction']>) => void;
 }) {
   const { t } = useTranslation('roz');
   // Keep an unsent answer available to copy after a concurrent revision change.
@@ -19,19 +21,31 @@ export function TaskQuestion({ event, onRefresh, disabled }: {
   const pending = useRef<{ key: string; requestId: string }>();
   const locked = useRef(false);
   // Server notifications and command receipts can arrive in either order.
-  const [state, setState] = useState<'idle' | 'sending' | 'done' | 'conflict'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'conflict'>('idle');
+  // Keep lengthy answers compact until the reader requests the full text.
+  const [expanded, setExpanded] = useState(false);
   // Keep transport errors inline until the next attempt.
   const [error, setError] = useState('');
   const form = event.form;
   // The immutable form may disappear from the feed while a conflict response is in flight.
   const [original] = useState(form);
-  const answered = state === 'done' || event.answered;
-  if (!form || answered || state === 'conflict') {
-    const copy = state === 'conflict' || !answered ? rozChoiceAnswer(original?.choices, selected, text) : '';
+  if (!form || resultLabel || state === 'conflict') {
+    // A remote resolution must not silently discard an unsent draft or present it as the answer.
+    const copy = state === 'sending' && resultLabel ? '' : rozChoiceAnswer(original?.choices, selected, text);
     const conflict = state === 'conflict' || !!copy;
-    if (!answered && !conflict) return null;
-    return <div data-quote-ignore="true" className="text-xs text-muted-foreground">
-      {answered && <span>{t('choiceReplied')}</span>}
+    if (!resultLabel && !conflict) return null;
+    const long = replyBody && (replyBody.length > 180 || replyBody.split(/\r\n?|\n/, 5).length > 4);
+    return <div data-quote-ignore="true" className="min-w-0 text-xs text-muted-foreground">
+      {resultLabel && <div className="rounded-lg bg-muted/60 px-3 py-2 text-foreground/80">
+        <span className="font-medium">{resultLabel}</span>
+        {replyBody && <p dir="auto" className={`mt-1 whitespace-pre-wrap text-sm [overflow-wrap:anywhere] ${long && !expanded ? 'line-clamp-4' : ''}`}>
+          {replyBody}
+        </p>}
+        {long && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="mt-1 rounded py-1 font-medium text-primary hover:underline">
+          {t(expanded ? 'collapseDelivery' : 'expandDelivery')}
+        </button>}
+      </div>}
       {conflict && <p role="alert" className="whitespace-pre-wrap break-words">{t('taskChanged')}<br />{copy}</p>}
     </div>;
   }
@@ -49,7 +63,9 @@ export function TaskQuestion({ event, onRefresh, disabled }: {
     if (pending.current?.key !== key) pending.current = { key, requestId: createClientToken() };
     try {
       await readApiJson(await api.roz.taskCommand(event.task, { ...payload, requestId: pending.current.requestId }));
-      setState('done');
+      onResolved(approve
+        ? { status: 'approved', body: text.trim() }
+        : { status: 'answered', body: rozChoiceAnswer(choices, selected, text) });
       onRefresh?.();
     } catch (e) {
       if ((e as { status?: number }).status === 409) {

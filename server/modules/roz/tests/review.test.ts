@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, afterEach, test } from 'node:test';
 
-import { findActiveRozContext, closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, sessionControlDb, sessionMessagesDb, sessionExtensionsDb } from '@/modules/database/index.js';
-import { createCompleteMessage, createNormalizedMessage, dispatchIdentity, type RozRun } from '@/shared/index.js';
+import type { RozRun } from '@/shared/index.js';
 
 const root = await mkdtemp(path.join(tmpdir(), 'roz-review-'));
-process.env.DATABASE_PATH = path.join(root, 'auth.db');
-await writeFile(process.env.DATABASE_PATH, '');
+process.env.HOME = root;
+process.env.DATABASE_PATH = ':memory:';
+const { findActiveRozContext, closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb,
+  sessionControlDb, sessionMessagesDb, sessionExtensionsDb } = await import('@/modules/database/index.js');
+const { createCompleteMessage, createNormalizedMessage, dispatchIdentity } = await import('@/shared/index.js');
 const { connectedClients } = await import('@/modules/websocket/index.js');
 const { rozService, runCommittedTransaction } = await import('../roz.service.js');
 const { referencedEvent, taskContext, taskEvents } = await import('../roz-events.js');
@@ -138,7 +140,7 @@ test('native and detached credentials are not interchangeable and never cross se
 
 test('executor history is owner-only and read-only with both credentials; reviewer and main-only tools stay isolated', async t => {
   const replay = t.mock.method(sessionExtensionsDb, 'getTerminalCheckpoint');
-  const file = path.join(root, 'roz-data', '.cloudcli-roz', 'main-digests.json');
+  const file = path.join(rozService.settings(1).workspacePath!, '.cloudcli-roz', 'main-digests.json');
   await writeFile(file, JSON.stringify({ lastEntryId: 0, days: [] }));
   t.after(() => rm(file, { force: true }));
   await chmod(file, 0o400);
@@ -589,6 +591,7 @@ test('question commands validate choices, isolate approvals and deduplicate by c
   const stored = db.prepare('SELECT payload_json FROM roz_interactions WHERE id=?').pluck().get(questionId);
   assert.deepEqual(JSON.parse(String(stored)).form, { version: 1, purpose: 'clarify', sourceRevision: first.revision, choices });
   assert.deepEqual(event.form, { purpose: 'clarify', revision, questionId, choices });
+  assert.deepEqual(event.interaction, { status: 'pending' });
   assert.doesNotMatch(JSON.stringify(event), /payload|summaryMessageId|resolution/i);
   assert.throws(() => rozService.reply(1, id, { revision, questionId, body: 'approved', approve: true }), { statusCode: 409 });
   db.exec('SAVEPOINT damaged');
@@ -610,6 +613,7 @@ test('question commands validate choices, isolate approvals and deduplicate by c
   await assert.rejects(executeTaskCommand(1, id, { ...answer, text: 'different' }));
   assert.equal(task(id).approval, 1);
   assert.equal(taskEvents(1, 0)[0].answered, true);
+  assert.deepEqual(taskEvents(1, 0)[0].interaction, { status: 'answered', body: 'A、B\n通过' });
   const next = start(id);
   assert.equal(JSON.parse(next.input).request, 'A、B\n通过');
   await call(next, 'ask_user', { ...ask, purpose: 'draft', choices: { ...choices, mode: 'single' } });
@@ -623,6 +627,7 @@ test('question commands validate choices, isolate approvals and deduplicate by c
   await assert.rejects(executeTaskCommand(1, id, { ...answer, requestId: 'single', revision: draft.revision, questionId: draft.questionId }));
   const ok = await executeTaskCommand(1, id, command);
   assert.deepEqual(await executeTaskCommand(1, id, command), ok);
+  assert.deepEqual(taskEvents(1, 0)[1].interaction, { status: 'approved', body: '通过，附言' });
   assert.equal(task(id).approval, 0);
   const final = start(id);
   assert.equal(JSON.parse(final.input).request, command.body);
@@ -630,6 +635,45 @@ test('question commands validate choices, isolate approvals and deduplicate by c
   await call(final, 'deliver_result');
   finish(final);
   assert.equal(task(id).status, 'completed');
+});
+
+test('approval without a note does not present the generated executor instruction as user text', async () => {
+  const { id } = rozService.create(1, selection, {
+    title: 'Draft', requirement: 'Draft', criteria: 'Confirm', requiresApproval: true,
+  });
+  const run = start(id);
+  await call(run, 'ask_user', { purpose: 'draft', question: 'Approve?' });
+  finish(run);
+  const { revision, questionId } = task(id);
+  await executeTaskCommand(1, id, {
+    action: 'approve_draft', revision, questionId, requestId: 'approve', approve: true, body: '   ',
+  });
+  assert.deepEqual(taskEvents(1, 0)[0].interaction, { status: 'approved' });
+  assert.equal(JSON.parse(start(id).input).request, '评审通过，批准当前草稿。');
+});
+
+test('old or malformed question receipts retain their status without exposing raw metadata', async () => {
+  const id = create();
+  const run = start(id);
+  await call(run, 'ask_user', { question: 'Proceed?' });
+  finish(run);
+  const { questionId } = task(id);
+  const update = db.prepare('UPDATE roz_interactions SET status=?, resolution_json=? WHERE id=?');
+  for (const status of ['answered', 'approved', 'rejected', 'expired', 'verified', 'cancelled']) {
+    for (const raw of [null, 'broken', '{"body":42,"secret":"hidden"}', '{"body":"  "}']) {
+      update.run(status, raw, questionId);
+      const [row] = taskEvents(1, 0);
+      assert.deepEqual(row.interaction, { status });
+      assert.equal(row.form, undefined);
+      assert.equal(!!row.answered, ['answered', 'approved'].includes(status));
+      assert.doesNotMatch(JSON.stringify(row), /hidden|broken|resolutionJson/);
+    }
+  }
+  update.run('answered', '{"body":"private","secret":"hidden"}', questionId);
+  assert.deepEqual(taskEvents(2, 0), []);
+  assert.deepEqual(taskEvents(1, 0)[0].interaction, { status: 'answered', body: 'private' });
+  db.prepare('UPDATE roz_tasks SET deletion=2 WHERE id=?').run(id);
+  assert.doesNotMatch(JSON.stringify(taskEvents(1, 0)), /private|hidden/);
 });
 
 test('free-text draft feedback cannot approve or be replayed against a replacement draft', async () => {
@@ -662,12 +706,17 @@ test('explicit conversational approval preserves the full body, never an option 
   const run = start(id);
   await call(run, 'ask_user', { purpose: 'draft', question: 'Approve?' });
   finish(run);
+  await assert.rejects(rozService.replyCommand(1, id, {
+    revision: task(id).revision, questionId: task(id).questionId, approve: true, body: '',
+  }, 'empty-approval'));
+  assert.equal(task(id).approval, 1);
   const body = '通过，发的时候顺便抄送一下某某';
   const send = mainReply(id, { body, questionId: task(id).questionId, approve: true });
   const receipt = await send();
   assert.equal(receipt.accepted, true);
   assert.equal(task(id).approval, 0);
   assert.equal(taskEvents(1, 0)[0].answered, true);
+  assert.deepEqual(taskEvents(1, 0)[0].interaction, { status: 'approved', body });
   assert.equal(JSON.parse(start(id).input).request, body);
 });
 
@@ -830,6 +879,7 @@ test('reply_to_task renews an exhausted budget without replacing the reviewer co
 
   const reply = mainReply(id, { questionId: task(id).questionId, body: 'Revise and review again' });
   const receipt = await reply();
+  assert.deepEqual(taskEvents(1, 0).at(-1)?.interaction, { status: 'answered', body: 'Revise and review again' });
   assert.deepEqual(task(id).reviewPolicy, { ...review, round: 0 });
   const next = start(id);
   assert.deepEqual(JSON.parse(next.input).task.reviewPolicy, { ...review, round: 0 });

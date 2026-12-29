@@ -73,7 +73,8 @@ function taskNotification(event: RozTaskEvent, latestId?: number): ChatHostNotif
   if (event.deleted || event.kind === 'system') return undefined;
   if (event.kind === 'issue') return 'error';
   // Superseded questions still belong in the batch, but no longer need a reply.
-  if (event.kind === 'question' && (event.answered || event.id !== latestId)) return 'progress';
+  if (event.kind === 'question' && (event.answered || event.id !== latestId ||
+      (event.interaction && event.interaction.status !== 'pending'))) return 'progress';
   return event.kind;
 }
 

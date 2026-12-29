@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp, CircleMinus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
@@ -58,6 +58,15 @@ const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
     replyButton: 'text-xs text-primary hover:underline',
   },
 };
+
+const QUESTION_LABELS = {
+  answered: 'roz:choiceReplied',
+  approved: 'roz:choiceApproved',
+  rejected: 'roz:choiceRejected',
+  expired: 'roz:choiceExpired',
+  verified: 'roz:choiceVerified',
+  cancelled: 'roz:cancelled',
+} as const;
 
 /** Builds the markdown reference prefix inserted when replying to a Roz task event. Used by `RozPage`. */
 export function formatRozTaskReplyPrefix(id: number | string, title: string): string {
@@ -266,7 +275,18 @@ export function RozTaskEventCard({
   const inspect = target?.open;
   const cardRef = useRef<HTMLDivElement>(null);
   const anchorHash = rozEventHash(event.id);
-  const style = event.kind === 'system' ? EVENT_STYLES.progress : EVENT_STYLES[event.kind];
+  // Bridge the command receipt and feed refresh for this event only. A stored result always wins.
+  const [receipt, setReceipt] = useState<{ id: number; result: NonNullable<RozTaskEvent['interaction']> }>();
+  const stored = event.interaction?.status === 'pending' ? undefined : event.interaction;
+  const submitted = receipt?.id === event.id ? receipt.result : undefined;
+  const result = stored ?? submitted ?? (event.answered ? { status: 'answered' as const } : undefined);
+  const labelKey = event.kind === 'question' && result && result.status !== 'pending' && QUESTION_LABELS[result.status];
+  const style = labelKey ? {
+    ...EVENT_STYLES.progress,
+    icon: ['approved', 'answered', 'verified'].includes(result.status) ? CheckCircle2 : CircleMinus,
+    labelKey,
+    replyButton: 'rounded-lg border border-border bg-background/80 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent',
+  } : EVENT_STYLES[event.kind === 'system' ? 'progress' : event.kind];
   const KindIcon = style.icon;
 
   const targeted = normalizeRozEventHash(location.hash) === anchorHash;
@@ -379,8 +399,10 @@ export function RozTaskEventCard({
           </div>
         </div>
       )}
-      {!event.deleted && event.kind === 'question' && !conversation?.thread?.archivedAt &&
-        <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh} />}
+      {!event.deleted && event.kind === 'question' && (labelKey || !conversation?.thread?.archivedAt) &&
+        <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh}
+          resultLabel={labelKey ? t(labelKey) : undefined} replyBody={result?.body}
+          onResolved={value => setReceipt({ id: event.id, result: value })} />}
       {!event.deleted && (onReply || inspect || event.sessionId) && (
         <div data-quote-ignore="true" className="roz-card-controls flex flex-nowrap items-center gap-2 border-t border-border/50 pt-2.5">
           {onReply && <button

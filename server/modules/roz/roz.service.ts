@@ -1208,7 +1208,9 @@ export const rozService = {
         invalid('taskClosed', 409);
       if (input.questionId && input.questionId !== item.questionId)
         invalid('alreadyAnswered', 409);
-      const body = bounded(input.body, 'body');
+      // Only the card can approve without a note. MCP replies still require the user's words.
+      const noNote = input.approve === true && commandKey === undefined && input.body === '';
+      const body = noNote ? '评审通过，批准当前草稿。' : bounded(input.body, 'body');
       // A paused task can have had its last dependency cleared before admission.
       const beforeFirst = (item.dependsOn?.length || (item.status === 'paused' && !item.nextCheck))
         && !rozDb.getLatestTaskRunStateAndProtocol(id);
@@ -1241,7 +1243,7 @@ export const rozService = {
         rozDb.resolveInteraction(
           String(input.questionId),
           input.approve === true ? 'approved' : 'answered',
-          JSON.stringify({ body, approved: input.approve === true }),
+          JSON.stringify({ body: noNote ? '' : body, approved: input.approve === true }),
         );
       }
       const target = !beforeFirst && replyTarget(owner, item, approval, input);
