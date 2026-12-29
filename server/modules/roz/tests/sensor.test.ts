@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, rozDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, rozDb, sessionsDb, userDb } from '@/modules/database/index.js';
 
 process.env.DATABASE_PATH = ':memory:';
 const { rozService, queueDueChecks } = await import('../roz.service.js');
@@ -13,6 +13,10 @@ const { reportResult } = await import('../roz-results.js');
 const { drainSensors, cancelSensors, nextSensorTime, sensorSnapshotIntact } = await import('../roz-sensor.js');
 const { runProbe, decodeProbe } = await import('../roz-sensor-probe.js');
 const { executeTaskCommand } = await import('../roz-actions.js');
+const { runRozChat } = await import('../roz-session.js');
+const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
+const { rozStrings } = await import('../roz-i18n.js');
 let owner: number;
 before(async () => {
   assert.equal(getConnection().name, ':memory:');
@@ -96,6 +100,95 @@ async function probe(id: string) {
   queueDueChecks();
   await drainSensors();
 }
+function mainChat() {
+  const selection = { provider: 'opencode' as const, model: 'fixture', effort: '', permissionMode: 'default' };
+  rozService.saveSettings(owner, selection);
+  const binding = rozService.ensureRozSession(owner, '', selection);
+  const { directory } = rozDb.getRozSessionForEnsure(owner, binding)!;
+  const session = randomUUID();
+  sessionsDb.createAppSession(session, selection.provider, directory);
+  rozDb.attachRuntimeSession(binding, session);
+  async function call(name: string, args: object, error?: string) {
+    const { capability } = resolveActiveRozContext(directory, session)!;
+    const { payload } = await handleRozMcpJsonRpc(capability, {
+      id: 1, method: 'tools/call', params: { name, arguments: args },
+    });
+    const result = payload!.result!;
+    const value = (result.content as { text: string }[])[0].text;
+    assert.equal(Boolean(result.isError), !!error, value);
+    if (error) return assert.equal(value, error);
+    return JSON.parse(value);
+  }
+  return (inspect: (callTool: typeof call) => Promise<void>) =>
+    runRozChat(session, owner, 'Configure sensor', { userId: owner, send() {} }, () => inspect(call));
+}
+
+test('Main MCP creates a cron sensor atomically and rejects missing cron or invalid probes', async () => {
+  const args = { title: 'Check', requirement: 'Scan', criteria: 'Changes', requiresApproval: false };
+  const cron = '*/20 * * * *';
+  const sensor = { ...config(noop), cwd: process.env.HOME!, timeoutSec: 5 };
+  const turn = mainChat();
+  await turn(async call => {
+    for (const timing of [{}, { runAt: '2099-01-01T00:00:00Z' }])
+      await call('create_task', { ...args, ...timing, sensor }, 'sensor requires cron.');
+    for (const invalid of [null, { command: [] }, { ...sensor, cwd: 'relative' }, { ...sensor, shell: true }])
+      await call('create_task', { ...args, cron, sensor: invalid }, rozStrings().badSubmission);
+    for (const cwd of [path.join(sensor.cwd, randomUUID()), process.execPath])
+      await call('create_task', { ...args, cron, sensor: { ...sensor, cwd } }, rozStrings().workspacePath);
+    assert.equal(rozService.list(owner, {}, 0, 10).length, 0);
+    assert.deepEqual(rozDb.sensorTriggers(owner, null), []);
+    const input = { ...args, cron, sensor };
+    const created = await call('create_task', input);
+    assert.deepEqual(await call('create_task', input), created);
+    assert.equal(created.sensorBound, true);
+    assert.equal(created.revision, 1);
+    assert.equal(rozService.detail(owner, created.id).runCount, 0);
+    assert.deepEqual(JSON.parse(rozDb.sensorTriggers(owner, created.id)[0].spec).sensor, sensor);
+    assert.deepEqual(state(created.id), { cursor: null, failures: 0, alerted: false, lease: null, recent: [] });
+  });
+});
+
+test('Main MCP sensor edits check revisions, retain history and detach during a probe', async () => {
+  const turn = mainChat();
+  const id = create();
+  const args = () => ({ action: 'sensor', taskId: id, revision: rozService.task(owner, id).revision });
+  const bindArgs = { ...args(), sensor: config(noop) };
+  await turn(async call => {
+    await call('manage_task', args(), rozStrings().badSubmission);
+    await call('manage_task', { ...bindArgs, action: 'pause' }, 'sensor requires action sensor.');
+    await call('manage_task', { ...bindArgs, sensor: { command: ['true'], cwd: process.execPath } }, rozStrings().workspacePath);
+    await call('manage_task', { ...bindArgs, revision: 0 }, rozStrings().taskChanged);
+    const saved = await call('manage_task', bindArgs);
+    assert.equal(saved.revision, bindArgs.revision + 1);
+    assert.equal(saved.sensorBound, true);
+    assert.deepEqual(await call('manage_task', bindArgs), saved);
+    await call('manage_task', { ...bindArgs, sensor: null }, rozStrings().replayMismatch);
+  });
+  await probe(id);
+  const before = state(id);
+  assert.deepEqual(before.cursor, noop.cursor);
+  assert.equal(before.recent.length, 1);
+  const updated = { ...args(), sensor: config(error, 2000) };
+  await turn(async call => {
+    await call('manage_task', bindArgs, rozStrings().taskChanged);
+    await call('manage_task', updated);
+    assert.deepEqual(rozService.detail(owner, id).sensor?.config, updated.sensor);
+    assert.deepEqual(state(id), before);
+  });
+  await turn(async call => {
+    due(id);
+    queueDueChecks();
+    assert.ok(state(id).lease);
+    await call('manage_task', { ...args(), sensor: config(noop) }, rozStrings().recurringBusy);
+    await call('manage_task', { ...updated, sensor: null }, rozStrings().taskChanged);
+    await call('manage_task', { ...args(), sensor: null });
+  });
+  await drainSensors();
+  assert.equal(state(id), null);
+  assert.equal(rozService.task(owner, id).sensorBound, undefined);
+  assert.equal(JSON.parse(rozDb.sensorTriggers(owner, id)[0].spec).sensor, undefined);
+});
+
 function consume() {
   getConnection().exec("UPDATE roz_runs SET state='succeeded' WHERE state='queued'");
 }

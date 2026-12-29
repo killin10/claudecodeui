@@ -9,6 +9,7 @@ import {
   AppError,
   cursor,
   fingerprint,
+  invalid as invalidArgument,
   readCursor,
   nextScheduleTime,
   rozProviders,
@@ -993,8 +994,8 @@ function runNow(owner: number, item: RozTask) {
 
 function guardScope(args: Record<string,unknown>, thread?: string|null) {
   if ('threadId' in args || 'originThreadId' in args || 'origin_thread_id' in args) invalid('badSubmission');
-  if (thread && (['cron','runAt','deadline','timezone','reminderOnly'].some(key => key in args)
-    || ['reschedule', 'run_now', 'update_requirement'].includes(String(args.action)))) invalid('actionUnavailable');
+  if (thread && (['cron','runAt','deadline','timezone','reminderOnly','sensor'].some(key => key in args)
+    || ['reschedule', 'run_now', 'update_requirement', 'sensor'].includes(String(args.action)))) invalid('actionUnavailable');
 }
 
 function checkRevision(owner: number, id: string, revision: unknown) {
@@ -1132,6 +1133,8 @@ export const rozService = {
       const requirement = bounded(args.requirement, 'requirement');
       const criteria = bounded(args.criteria, 'criteria', 8000);
       if (typeof args.requiresApproval !== 'boolean') invalid('requiresApproval');
+      if (args.sensor !== undefined && !args.cron) invalidArgument('sensor requires cron.');
+      if (args.sensor === null) invalid('badSubmission');
       const hasSchedule = args.cron !== undefined || args.runAt !== undefined;
       const dependsOn = args.dependsOn === undefined ? [] : parseDependencies(owner, id, args.dependsOn,false,originThreadId,selected);
       if (hasSchedule && dependsOn.length) invalid('dependencySchedule');
@@ -1156,6 +1159,7 @@ export const rozService = {
       });
       if (hasSchedule) {
         setScheduleTrigger(owner, id, { cron: args.cron, runAt: args.runAt, timezone: args.timezone, reminderOnly: args.reminderOnly });
+        if (args.sensor !== undefined) configureSensor(owner, task(owner, id), args.sensor);
       }
       if (args.deadline !== undefined && args.deadline !== '') {
         setDeadlineTrigger(owner, id, args.deadline, args.timezone);
@@ -1317,7 +1321,7 @@ export const rozService = {
       throw error;
     }
   },
-  // Only executeTaskCommand exposes this action, never manage_task or the read-only API.
+  // Web and Main MCP both supply the idempotent command transaction.
   setSensor(owner: number, id: string, input: Record<string, unknown>) {
     const item = checkRevision(owner, id, input.revision);
     requireIdleRecurring(item);

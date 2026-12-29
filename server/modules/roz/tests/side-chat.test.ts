@@ -321,7 +321,11 @@ test('real interactive credential scopes tools, writes and reads, with a single 
     assert.equal(active.sideChat, true);
     assert.doesNotMatch(active.context!, /legacy/);
     const listed = await handleRozMcpJsonRpc(token, { id: 1, method: 'tools/list' });
-    const tools = listed.payload!.result!.tools as { name: string }[];
+    const tools = listed.payload!.result!.tools as { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+    for (const name of ['create_task', 'manage_task'])
+      assert.ok(!('sensor' in tools.find(t => t.name === name)!.inputSchema.properties));
+    const actions = tools.find(t => t.name === 'manage_task')!.inputSchema.properties.action as { enum: string[] };
+    assert.ok(!actions.enum.includes('sensor'));
     assert.deepEqual(
       tools.map((t) => t.name),
       requiredRozTools('', false, false, true),
@@ -338,11 +342,20 @@ test('real interactive credential scopes tools, writes and reads, with a single 
     assert.equal((await readTool(token, 'get_task', { taskId: main.id })).id, main.id);
     assert.ok((await call('manage_task', { taskId: main.id, revision: 1, action: 'stop' })).isError);
     assert.ok((await call('reply_to_task', { taskId: main.id, revision: 1, body: 'continue' })).isError);
+    const sensor = { command: ['true'], cwd: root };
+    const denied = await call('create_task', { ...args, sensor });
+    assert.equal(denied.isError, true);
+    assert.match(JSON.stringify(denied.content), /Unavailable in Side Chat/);
     const result = await call('create_task', args);
     assert.ok(!result.isError, JSON.stringify(result));
     const [local] = rozService.list(owner, {}, 0, 10, a.id);
     assert.ok(local);
-    for (const action of ['reschedule', 'run_now', 'update_requirement'])
+    for (const value of [sensor, null]) {
+      const rejected = await call('manage_task', { taskId: local.id, revision: local.revision, action: 'sensor', sensor: value });
+      assert.equal(rejected.isError, true);
+      assert.match(JSON.stringify(rejected.content), /Unavailable in Side Chat/);
+    }
+    for (const action of ['reschedule', 'run_now', 'update_requirement', 'sensor'])
       assert.ok((await call('manage_task', { taskId: local.id, revision: local.revision, action })).isError);
     writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
   });

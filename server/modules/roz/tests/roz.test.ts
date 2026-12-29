@@ -134,10 +134,11 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   // Pin the main prompt including thin-index guidance, independent of opt-in Worktree instructions.
   const main = rozInstructions('');
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
+  assert.match(main, /pass sensor with cron or use manage_task action sensor \(null to detach\)/);
   const previous = main.replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
     .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
-    '990574b438d0817d2eb338a16a7bdf467514e27191f35bc515f0a49e4594b878');
+    '40e5a5bb96f013bb1c3061c29d539b701eb0b72a8b99d78cbf914cdf2b44db60');
 });
 
 test('memory summaries use top-level single-line frontmatter or the first body line', async () => {
@@ -2785,12 +2786,18 @@ test('separate task default execution persists, survives partial main updates, v
   const actions = (manageSchema.properties.action as { enum: string[] }).enum;
   assert.ok(actions.includes('update_requirement'));
   assert.ok(actions.includes('execution'));
+  assert.ok(actions.includes('sensor'));
   for (const field of ['permissionMode', 'cwd', 'worktree']) assert.ok(!(field in manageSchema.properties));
   for (const field of ['requirement', 'criteria']) {
     assert.equal((manageSchema.properties[field] as { type: string }).type, 'string');
   }
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
+  const sensorSchema = createSchema.properties.sensor as { required: string[]; type: string };
+  assert.equal(sensorSchema.type, 'object');
+  assert.deepEqual(sensorSchema.required, ['command']);
+  const managedSensor = manageSchema.properties.sensor as { anyOf: { type: string }[] };
+  assert.deepEqual(managedSensor.anyOf.map(s => s.type), ['object', 'null']);
   const reviewSchema = createSchema.properties.review as { properties: Record<string, unknown> };
   for (const { properties } of [createSchema, reviewSchema, manageSchema]) {
     for (const key of ['provider', 'model', 'effort']) {

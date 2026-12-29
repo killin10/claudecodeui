@@ -53,7 +53,7 @@ export function inheritedPermissionMode(previous: string, supported: readonly st
 
 export type RozTriggerKind = 'cron' | 'once' | 'deadline' | 'file_watch' | 'heartbeat';
 
-/** Web-only configuration stored under the cron trigger's spec.sensor. */
+/** Web and Main MCP configuration stored under the cron trigger's spec.sensor. */
 export type RozSensorConfig = { command: string[]; cwd?: string; timeoutSec?: number };
 
 /** Immutable external event data carried by a single scheduled run. */

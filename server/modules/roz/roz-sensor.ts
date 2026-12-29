@@ -45,7 +45,7 @@ export function sensorDetail(owner: number, task: RozTask): RozSensorDetail | un
     budgetBlocked: dailyRunLimit > 0 && rozDb.countTaskRunsSince(owner, day) >= dailyRunLimit };
 }
 
-/** Called only from the revision-checked Web command. Edits keep the original cursor and history. */
+/** Used by task creation and revision-checked Web/Main MCP commands. Edits keep the cursor and history. */
 export function configureSensor(owner: number, task: RozTask, value: unknown) {
   const trigger = rozDb.sensorTriggers(owner, task.id)[0];
   if (!trigger || task.originThreadId) throw new RozError('actionUnavailable', 409);
