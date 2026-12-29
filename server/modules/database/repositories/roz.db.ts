@@ -3,6 +3,7 @@ import type { Database } from 'better-sqlite3';
 import { ensureTrigger } from '@/modules/database/connection.js';
 import { redactSessionText } from '@/shared/index.js';
 
+import { initializeSessionDeletionTrigger } from './idempotency-receipts.db.js';
 import { rozFollowupsDb } from './roz-followups.db.js';
 import { rozRunsDb } from './roz-runs.db.js';
 import { rozThreadsDb } from './roz-threads.db.js';
@@ -927,6 +928,7 @@ export function initializeRoz(db: Database) {
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_output_files_run ON roz_output_files(run_id) WHERE run_id IS NOT NULL');
       db.exec('CREATE INDEX IF NOT EXISTS idx_roz_output_files_entry ON roz_output_files(timeline_entry_id) WHERE timeline_entry_id IS NOT NULL');
 
+      initializeSessionDeletionTrigger(db);
       ensureTrigger(db, 'roz_session_directory', ROZ_SESSION_DIRECTORY_TRIGGER_SQL);
       ensureTrigger(db, 'roz_stop_tracking', ROZ_STOP_TRACKING_TRIGGER_SQL);
       db.exec(`

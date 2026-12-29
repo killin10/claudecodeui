@@ -399,7 +399,8 @@ function ensureRozSession(owner: number, id: string, selection: RozExecution, re
   const cwd = item?.worktree ? effectiveCwd(item) : directoryOverride ?? (item?.cwd || rozDb.getWorkspacePath(owner));
   rozDb.writable(owner,item?.originThreadId ?? threadId);
   const previous = rozDb.findLatestRozSession(owner, id, role, threadId);
-  if (!replace && previous?.isCurrent && previous.model === selection.model && previous.provider === selection.provider && previous.cwd === cwd && !previous.legacyTools)
+  if (!replace && previous?.isCurrent && previous.model === selection.model && previous.provider === selection.provider &&
+      previous.cwd === cwd && !previous.legacyTools && !rozDb.hasDeletedRozRuntime(previous.id))
     return previous.id;
   const key = randomUUID();
   const directory = path.join(rozWorkspacesRoot(), key);
@@ -1049,9 +1050,9 @@ export const rozService = {
     afterCommit(() => wakeRozWorker());
     return result;
   },
-  replaceRozSession(run: RozExecution & Pick<RozRun, 'owner' | 'task' | 'rozSessionId' | 'role'>) {
+  replaceRozSession(run: RozExecution & Pick<RozRun, 'owner' | 'task' | 'rozSessionId' | 'role'>, force = true) {
     return runCommittedTransaction(() => {
-      const fresh = ensureRozSession(run.owner, run.task, run, true, undefined, run.role,
+      const fresh = ensureRozSession(run.owner, run.task, run, force, undefined, run.role,
         run.task ? null : rozDb.bindingThread(run.owner,run.rozSessionId));
       rozDb.reassignPendingRunsRozSession(fresh, run.rozSessionId);
       return fresh;

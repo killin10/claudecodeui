@@ -275,6 +275,14 @@ export const rozRunsDb = {
     })();
   },
 
+  // NULL alone can mean first allocation or a retry of a live creation receipt.
+  hasDeletedRozRuntime(rozSessionId: string): boolean {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_sessions b
+      JOIN idempotency_receipts r ON r.user_id=b.owner AND r.scope='create' AND r.token='roz.' || b.id
+      WHERE b.id=? AND b.session_id IS NULL AND json_type(r.response, '$.deleted')='true'`)
+      .get(rozSessionId));
+  },
+
   getRozSessionForEnsure(owner: number, rozSessionId: string) {
     return getConnection()
       .prepare(

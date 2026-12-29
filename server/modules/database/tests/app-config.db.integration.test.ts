@@ -474,6 +474,8 @@ test('initializeDatabase migrates legacy receipts and preserves Roz bindings', a
 
     // Deleting the session marks the explicit-session_id receipt as deleted.
     db.prepare("DELETE FROM sessions WHERE session_id = 'sched-mig'").run();
+    assert.deepEqual(db.prepare("SELECT is_current, session_id FROM roz_sessions WHERE id='b-missing'").get(),
+      { is_current: 0, session_id: null });
     const deletedReceipt = sessionControlDb.receipt(owner, 'create', 'legacy-tok');
     assert.deepEqual(JSON.parse(deletedReceipt!.response), { sessionId: 'sched-mig', deleted: true });
   });
@@ -508,6 +510,7 @@ test('initializeDatabase migrates legacy agent_workspaces, agent_settings, agent
     db.pragma('foreign_keys = OFF');
     db.exec(`
       DROP TRIGGER IF EXISTS roz_session_directory;
+      DROP TRIGGER IF EXISTS idempotency_receipts_delete_session;
       DROP TABLE IF EXISTS roz_runs;
       DROP TABLE IF EXISTS roz_sessions;
       DROP TABLE IF EXISTS roz_profiles;

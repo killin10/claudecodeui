@@ -193,6 +193,11 @@ async function submit(run: RozRun) {
   }
   if (run.input.length > rozContext.inputLimit) throw new RozError('inputLimit');
   const rozSession = rozDb.getRozSessionRuntimeAndLegacy(run.rozSessionId);
+  // Deletion can follow scheduling. Rebind unsubmitted runs, reusing a compatible successor if present.
+  if (!rozSession?.session && rozDb.hasDeletedRozRuntime(run.rozSessionId)) {
+    rozService.replaceRozSession(run, false);
+    return;
+  }
   if (rozSession?.session) {
     const session = sessionsDb.getSessionById(rozSession.session);
     if (

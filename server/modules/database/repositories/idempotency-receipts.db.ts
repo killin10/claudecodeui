@@ -22,12 +22,19 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_receipts_created
   ON idempotency_receipts(created_at DESC);
 `;
 
-const IDEMPOTENCY_RECEIPTS_DELETE_SESSION_TRIGGER_SQL = `CREATE TRIGGER idempotency_receipts_delete_session AFTER DELETE ON sessions
+// Retire bindings before ON DELETE SET NULL loses the runtime id. Keep the rows for run history.
+const IDEMPOTENCY_RECEIPTS_DELETE_SESSION_TRIGGER_SQL = `CREATE TRIGGER idempotency_receipts_delete_session BEFORE DELETE ON sessions
 BEGIN
+  UPDATE roz_sessions SET is_current = 0 WHERE session_id = OLD.session_id AND is_current = 1;
   UPDATE idempotency_receipts
   SET response = json_object('sessionId', OLD.session_id, 'deleted', json('true'))
   WHERE session_id = OLD.session_id;
 END`;
+
+/** initializeRoz installs this after legacy binding tables have been renamed to roz_sessions. */
+export function initializeSessionDeletionTrigger(db: Database): void {
+  ensureTrigger(db, 'idempotency_receipts_delete_session', IDEMPOTENCY_RECEIPTS_DELETE_SESSION_TRIGGER_SQL);
+}
 
 function tableExists(db: Database, tableName: string): boolean {
   return Boolean(
@@ -50,8 +57,7 @@ function extractReceiptSessionId(response: unknown, explicitSessionId?: string |
 
 /**
  * Creates the unified `idempotency_receipts` table, atomically migrates any legacy
- * `session_control_receipts` and `agent_commands` rows before dropping both tables,
- * and installs the session-deletion trigger.
+ * `session_control_receipts` and `agent_commands` rows before dropping both tables.
  * Consumed by `init-db.ts`.
  */
 export function initializeIdempotencyReceiptsSchema(db: Database): void {
@@ -90,8 +96,6 @@ export function initializeIdempotencyReceiptsSchema(db: Database): void {
         DROP TABLE agent_commands;
       `);
     }
-
-    ensureTrigger(db, 'idempotency_receipts_delete_session', IDEMPOTENCY_RECEIPTS_DELETE_SESSION_TRIGGER_SQL);
   })();
 }
 
