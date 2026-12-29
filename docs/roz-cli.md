@@ -10,6 +10,8 @@ cloudcli roz task runs --task-id TASK_ID --max-items 10
 cloudcli roz task runs --task-id TASK_ID --before-run RUN_ID --max-items 10
 ```
 
+For agent guidance, see `cloudcli skill path` and the [optional Skill installation](../README.md#cloudcli-agent-skill). Installing the guide grants no API permissions.
+
 ## Access
 
 Use the same [endpoint and per-user API key configuration](session-cli.md#installation-and-authentication) as `cloudcli session`. Existing keys do not automatically gain access to Roz. Without a grant a valid key receives HTTP 403 (CLI exit code 4).

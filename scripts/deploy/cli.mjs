@@ -50,7 +50,7 @@ async function main() {
     const current = await resolveRelease(p);
     const adapter = await createServiceAdapter(p);
     if (command === 'uninstall') {
-      if (argument !== '--yes') throw new Error('Use uninstall --yes. Configuration, logs, backups and ~/.cloudcli data are retained.');
+      if (argument !== '--yes') throw new Error('Verify and remove any Skill links you installed first, then use uninstall --yes. Configuration, logs, backups and ~/.cloudcli data are retained.');
       await adapter.stop();
       await disableService(p);
       await removeService(p);
@@ -59,7 +59,7 @@ async function main() {
       const cliLink = await inspectCliLink(p);
       if (cliLink.owned) await fs.rm(cliLink.file);
       for (const dir of [p.bin, p.releases]) await fs.rm(dir, { recursive: true, force: true });
-      console.log('Service and releases removed. Configuration, logs, backups and application data retained.');
+      console.log('Service and releases removed. Configuration, logs, backups and application data retained. Check for dangling Skill links you installed manually.');
       return;
     }
     if (command === 'stop' || command === 'disable') {
@@ -74,6 +74,10 @@ async function main() {
       if (!target) throw new Error('No previous release');
       const resolved = await fs.realpath(target);
       if (path.dirname(resolved) !== await fs.realpath(p.releases)) throw new Error('Rollback target is outside managed releases');
+      const skill = await fs.lstat(path.join(resolved, 'skills/cloudcli/SKILL.md')).catch(() => null);
+      if (!skill?.isFile() || !skill.size) {
+        console.warn('Target Skill unavailable. Existing Skill links will work again with a release that includes it.');
+      }
       await activate(p, resolved, adapter, { rollback: true });
       console.log(`Rolled back to ${resolved}`);
       return;

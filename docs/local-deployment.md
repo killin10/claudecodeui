@@ -105,6 +105,21 @@ SERVER_PORT=3001
 
 旧安装升级后会保留 `server.env`。若其中有旧部署生成的 `NODE_ENV=production`，需删除该行并重启服务，才能采用新的默认行为。设置为 `production` 会让插件安装时的 npm 默认跳过开发依赖，可能导致插件构建缺少 `tsc` 等工具。
 
+## CloudCLI Skill
+
+部署只把 `skills/cloudcli/SKILL.md` 打入版本，不会扫描、创建或修复用户的 Skill 链接。新版本缺少文件或路径中有软链时，暂存失败，不进入停服步骤。
+
+先用 `type -a cloudcli` 区分本机版与 npm 版。若已有另一份同用途的 Skill，先通过原安装方式退出管理，避免重复加载。用当前用户执行：
+
+```bash
+~/.local/bin/cloudcli skill path
+~/.local/bin/cloudcli skill install
+```
+
+第一条只输出 `~/.local/share/cloudcli/current/skills/cloudcli` 的绝对路径。第二条首次创建 `~/.agents/skills/cloudcli`，指向上述稳定路径而非某次构建目录。保留输出，供日后核对。若用自定义目录，改用 `~/.local/bin/cloudcli skill install --target "$HOME/my-agent/skills/cloudcli"`，指定 HOME 内、部署根和包目录外的最终链接。自定义父目录须已存在。父路径不能含软链。只有完全相同的有效链接能重复安装，其他占位一律保留并报错。不要用 sudo。
+
+安装不更改 Agent 的发现配置。请在新会话中核对来源，旧会话可能已缓存内容。全局 npm 包则跟随同一前缀内的升级。切换前缀或发行方式前，按[移除说明](../README.md#cloudcli-agent-skill)核实原链接后再换源。
+
 ## 服务管理
 
 ```bash
@@ -138,11 +153,15 @@ macOS LaunchAgent 在**用户登录后**启动，不保证注销后运行，也�
 
 回滚也会先停止服务并备份当前数据库。目标版本记录的数据库 schema 必须与当前数据库一致；schema 比对不证明所有数据语义兼容，因此跨业务迁移前仍需评估。
 
+Skill 跟随磁盘上的 `current`。健康检查期间可能短暂读到候选版，不能据此判断服务已恢复。回滚到没有 Skill 的旧版时，管理命令仅提示暂时不可用，不阻止兼容的回滚。旧 CLI 可能没有 `skill` 命令。保留链接即可在切回带 Skill 的版本后恢复。
+
 新版本启动失败时：
 
 - 数据库 schema 未变化：尝试恢复旧代码并验证；**不恢复数据库**，不覆盖新数据。
 - 数据库 schema 变化：停止服务，记录 `run/activation.json` 的 `manual-recovery-required` 状态，阻止下次登录自动运行失败版本，提示备份位置。
 - 首次安装失败：停止服务并移除 `current`，保留 release 和数据供排查。
+
+恢复成功后 Skill 跟随旧版。数据库结构变化或自动恢复失败时，`current` 可能仍指向候选版。核对实际指针和 `run/activation.json`。首次失败移除指针后，已有链接也会暂时失效。
 
 手工恢复流程：先 `disable`，检查 `activation.json` 和日志，选择兼容代码或经确认的数据库备份。恢复备份可能丢失备份之后的数据，必须单独决定；服务停止后再处理 SQLite 数据库及关联 WAL/SHM。确认完成恢复后，归档 `activation.json`，再执行显式回滚或重新部署。工具不会自动覆盖数据库备份。
 
@@ -155,6 +174,8 @@ macOS 另有 `run/deployment-submit.lock` 保护任务提交，处理残留锁�
 部署或回滚时，工具在成功写入数据库备份后清理旧备份，默认保留 10 份，包括本次备份和按文件名时间戳排序的最近 9 份旧备份。备份失败或未生成新备份时，不清理旧备份。清理只针对 `backups` 目录下符合自动命名格式（如 `2026-01-02T03-04-05-678Z-auth.db`）的普通文件。需要长期保留的备份请改名或移到其他目录。
 
 ## 卸载
+
+如已启用 Skill，先核对每个默认或自定义路径的父目录、`test -L` 和 `readlink` 原文。只在与安装时保存的绝对来源完全一致且确认要移除时，才对链接本身执行 `unlink`。不要加尾随斜杠或递归删除。来源无法确认时保留。卸载不会代删链接，残留链接会断开，在原路径重装后可恢复。
 
 ```bash
 ~/.local/share/cloudcli/bin/cloudcli-service uninstall --yes

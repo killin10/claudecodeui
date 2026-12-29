@@ -152,6 +152,10 @@ test('release copy excludes source credentials and dev dependencies, linking onl
   await fs.writeFile(path.join(source, 'package-lock.json'), '{}');
   await fs.writeFile(path.join(source, '.env'), 'SECRET=never copy');
   await fs.writeFile(path.join(source, 'node_modules/dev-only'), '');
+  const skill = path.join(source, 'skills/cloudcli');
+  await fs.mkdir(skill, { recursive: true });
+  await fs.writeFile(path.join(skill, 'SKILL.md'), 'release skill');
+  await fs.symlink(path.join(source, '.env'), path.join(skill, 'private'));
   await copyReleaseFiles(source, release, p.env);
   assert.equal(await fs.realpath(path.join(release, '.env')), p.env);
   await assert.rejects(fs.stat(path.join(release, 'node_modules/dev-only')), { code: 'ENOENT' });
@@ -159,6 +163,36 @@ test('release copy excludes source credentials and dev dependencies, linking onl
   assert.equal(manifest.scripts.prepare, undefined);
   await fs.rm(source, { recursive: true });
   assert.equal(await fs.readFile(path.join(release, 'dist/index.html'), 'utf8'), '<html>hello</html>');
+  assert.deepEqual(await fs.readdir(path.join(release, 'skills/cloudcli')), ['SKILL.md']);
+  assert.equal(await fs.readFile(path.join(release, 'skills/cloudcli/SKILL.md'), 'utf8'), 'release skill');
+});
+
+test('release requires a nonempty Skill file with no linked path components', async t => {
+  const p = await fixture(t);
+  const source = path.join(p.home, 'source');
+  for (const name of ['dist', 'dist-server', 'public', 'shared', 'scripts', 'skills/cloudcli']) {
+    await fs.mkdir(path.join(source, name), { recursive: true });
+  }
+  for (const name of ['scripts/fix-node-pty.js', 'package.json', 'package-lock.json']) {
+    await fs.writeFile(path.join(source, name), '{}');
+  }
+  const file = path.join(source, 'skills/cloudcli/SKILL.md');
+  const reject = name => assert.rejects(copyReleaseFiles(source, path.join(p.releases, name), p.env), /skill/i);
+  await reject('missing');
+  await fs.mkdir(file);
+  await reject('directory');
+  await fs.rmdir(file);
+  await fs.writeFile(file, '');
+  await reject('empty');
+  await fs.writeFile(file, 'real skill');
+  for (const name of ['skills', 'skills/cloudcli', 'skills/cloudcli/SKILL.md']) {
+    const part = path.join(source, name);
+    await fs.rename(part, part + '.real');
+    await fs.symlink(part + '.real', part);
+    await reject(path.basename(part));
+    await fs.unlink(part);
+    await fs.rename(part + '.real', part);
+  }
 });
 
 test('native smoke probe performs SQLite, bcrypt and a real PTY operation', async () => {
@@ -179,6 +213,11 @@ test('cloudcli follows current release and preserves cwd, environment and litera
     }));
     assert.equal(result.version, name); assert.equal(result.cwd, p.home); assert.equal(result.key, 'test-key');
     assert.deepEqual(result.args, ['session', 'send', '--message', '$(literal) a b']);
+    const args = ['skill', 'install', '--target', path.join(p.home, 'my agent/cloudcli')];
+    const skill = JSON.parse(execFileSync(p.cliLink, args, { cwd: '/', encoding: 'utf8' }));
+    assert.equal(skill.version, name);
+    assert.deepEqual(skill.args, args);
+    await assert.rejects(fs.lstat(path.join(p.home, '.agents')), { code: 'ENOENT' });
   }
 });
 

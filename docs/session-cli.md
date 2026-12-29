@@ -2,6 +2,8 @@
 
 `cloudcli session` manages the sessions in a running CloudCLI server. It does not start a second server or open its database. All business arguments are named options; extra positional arguments, unknown options and duplicate options are errors.
 
+For an agent guide, preview the bundled Skill with `cloudcli skill path` or [install its link once](../README.md#cloudcli-agent-skill). For task history rather than ordinary sessions, use the [read-only Roz CLI](roz-cli.md).
+
 ## Installation and authentication
 
 Local macOS deployment installs `~/.local/bin/cloudcli`. Add `~/.local/bin` to the caller's PATH if necessary, or use the absolute path in scheduled jobs. The launcher uses the deployment's pinned Node and resolves `current` on each invocation. It preserves the caller's working directory and does not replace an unrelated existing command.

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { pruneReleases } from '../release.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -63,6 +66,81 @@ test('release selection is atomic and refuses links outside owned releases', asy
   await fs.symlink(p.home, path.join(p.root, 'current'));
   await assert.rejects(resolveRelease(p, 'current'), /outside/);
   await assert.rejects(selectRelease(p, 'current', p.home), /outside/);
+});
+
+test('rollback, pruning and uninstall leave optional Skill links entirely user-managed', async t => {
+  const p = await fixture(t);
+  await initialize(p, runtime);
+  // Run the actual management entrypoint against a private copy with no OS service backend.
+  for (const name of ['cli.mjs', 'layout.mjs', 'managed-service.mjs', 'activation.mjs']) {
+    await fs.copyFile(fileURLToPath(new URL('../' + name, import.meta.url)), path.join(p.bin, name));
+  }
+  await fs.writeFile(path.join(p.bin, 'service-manager.mjs'), `
+    export function assertOutsideService() {}
+    export function disableService() {}
+    export function removeService() {}
+    export function enableService() {}
+    export function jobStatus() {}
+    export function createServiceAdapter() {
+      return { stop() {}, start() {}, check() {}, preflight() {}, backup() {}, schema() { return 'same'; } };
+    }
+  `);
+  function manage(args, code = 0) {
+    const result = spawnSync(process.execPath, [path.join(p.bin, 'cli.mjs'), p.home, ...args], {
+      encoding: 'utf8', env: { HOME: p.home, DATABASE_PATH: ':memory:', npm_config_prefix: path.join(p.home, 'npm') },
+    });
+    assert.equal(result.status, code, result.stderr);
+    return result.stdout + result.stderr;
+  }
+  async function release(id) {
+    const dir = path.join(p.releases, id);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'release.json'), JSON.stringify({ id, databaseSchema: 'same', activatedAt: id }));
+    if (id !== 'legacy') {
+      await fs.mkdir(path.join(dir, 'skills/cloudcli'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'skills/cloudcli/SKILL.md'), id);
+    }
+    return dir;
+  }
+  const a = await release('A');
+  await release('B');
+  await release('legacy');
+  await selectRelease(p, 'current', a);
+  assert.doesNotMatch(manage(['rollback', 'B']), /skill/i);
+  await assert.rejects(fs.lstat(path.join(p.home, '.agents')), { code: 'ENOENT' });
+  const links = ['.agents/skills/cloudcli', 'custom/cloudcli'].map(name => path.join(p.home, name));
+  const source = path.join(p.root, 'current/skills/cloudcli');
+  for (const link of links) {
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(source, link);
+  }
+  const foreign = path.join(p.home, '.agents/skills/foreign');
+  await fs.writeFile(foreign, 'user data');
+  async function check(expected) {
+    for (const link of links) {
+      assert.equal(await fs.readlink(link), source);
+      const content = fs.readFile(path.join(link, 'SKILL.md'), 'utf8');
+      if (expected) assert.equal(await content, expected);
+      else await assert.rejects(content, { code: 'ENOENT' });
+    }
+    assert.equal(await fs.readFile(foreign, 'utf8'), 'user data');
+  }
+  await check('B');
+  manage(['rollback']);
+  await check('A');
+  assert.match(manage(['rollback', 'legacy']), /skill/i);
+  await check(null);
+  manage(['rollback', 'B']);
+  await pruneReleases(p, 0);
+  await assert.rejects(fs.lstat(a), { code: 'ENOENT' });
+  await check('B');
+  assert.match(manage(['uninstall'], 1), /skill/i);
+  await check('B');
+  assert.match(manage(['uninstall', '--yes']), /skill/i);
+  await check(null);
+  await initialize(p, runtime);
+  await selectRelease(p, 'current', await release('reinstalled'));
+  await check('reinstalled');
 });
 
 test('deployment lock prevents overlap, supports named locks, and is released on failure', async (t) => {

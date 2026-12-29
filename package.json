@@ -18,6 +18,7 @@
     "dist/",
     "dist-server/",
     "scripts/",
+    "skills/cloudcli/SKILL.md",
     "README.md"
   ],
   "homepage": "https://cloudcli.ai",

@@ -14,10 +14,22 @@ async function fixture(t, { first = false, fail = false, changedSchema = false, 
   const old = path.join(p.releases, 'old');
   const next = path.join(p.releases, 'next');
   for (const dir of [old, next]) {
-    await fs.mkdir(dir);
+    await fs.mkdir(path.join(dir, 'skills/cloudcli'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'skills/cloudcli/SKILL.md'), path.basename(dir));
     await fs.writeFile(path.join(dir, 'release.json'), JSON.stringify({ id: path.basename(dir), databaseSchema: 'schema-v1' }));
   }
   if (!first) await selectRelease(p, 'current', old);
+  const source = path.join(p.root, 'current/skills/cloudcli');
+  const link = path.join(home, 'my agent/cloudcli');
+  await fs.mkdir(path.dirname(link));
+  await fs.symlink(source, link);
+  async function checkSkill(expected) {
+    assert.equal(await fs.readlink(link), source);
+    const content = fs.readFile(path.join(link, 'SKILL.md'), 'utf8');
+    if (expected === null) await assert.rejects(content, { code: 'ENOENT' });
+    else assert.equal(await content, expected);
+  }
+  await checkSkill(first ? null : 'old');
   let running = first ? null : old;
   let schema = 'schema-v1';
   const operations = [];
@@ -34,6 +46,7 @@ async function fixture(t, { first = false, fail = false, changedSchema = false, 
     async schema(release) { assert.equal(release, next); return schema; },
     async start() {
       running = await resolveRelease(p);
+      await checkSkill(path.basename(running));
       operations.push(`start:${path.basename(running)}`);
       if (running === next && changedSchema) schema = 'schema-v2';
     },
@@ -42,7 +55,7 @@ async function fixture(t, { first = false, fail = false, changedSchema = false, 
       if (release === next && fail) throw new Error('unhealthy');
     },
   };
-  return { p, old, next, adapter, operations, running: () => running };
+  return { p, old, next, adapter, operations, checkSkill, running: () => running };
 }
 
 test('activation backs up stopped database and promotes current/previous only on success', async (t) => {
@@ -52,6 +65,7 @@ test('activation backs up stopped database and promotes current/previous only on
   assert.equal(await resolveRelease(f.p, 'previous'), f.old);
   assert.deepEqual(f.operations, ['preflight', 'stop', 'backup', 'start:next']);
   assert.equal(f.running(), f.next);
+  await f.checkSkill('next');
 });
 
 test('failed new release restores old code without restoring or deleting database data', async (t) => {
@@ -60,6 +74,7 @@ test('failed new release restores old code without restoring or deleting databas
   assert.equal(await resolveRelease(f.p), f.old);
   assert.equal(f.running(), f.old);
   assert.equal(await resolveRelease(f.p, 'previous'), null);
+  await f.checkSkill('old');
 });
 
 test('schema change blocks automatic recovery and leaves service stopped with backup details', async (t) => {
@@ -67,6 +82,7 @@ test('schema change blocks automatic recovery and leaves service stopped with ba
   await assert.rejects(activate(f.p, f.next, f.adapter), /schema changed.*backup/s);
   assert.equal(f.running(), null);
   assert.equal(await resolveRelease(f.p), f.next);
+  await f.checkSkill('next');
 });
 
 test('failed first install stops the service and removes the active link, keeping release files', async (t) => {
@@ -75,6 +91,7 @@ test('failed first install stops the service and removes the active link, keepin
   assert.equal(f.running(), null);
   assert.equal(await resolveRelease(f.p), null);
   assert.equal((await fs.stat(f.next)).isDirectory(), true);
+  await f.checkSkill(null);
 });
 
 test('backup failure restarts old service before changing current', async (t) => {

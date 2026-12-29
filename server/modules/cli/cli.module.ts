@@ -10,6 +10,7 @@ import { findApplicationRoot, getModuleDirectory } from '@/shared/utils.js';
 
 import { createCliService } from './cli.service.js';
 import { createSandboxCommandService } from './sandbox.service.js';
+import { runSkillCommand } from './skill-command.js';
 
 /**
  * Creates the production CLI application for the executable entrypoint. This is
@@ -69,6 +70,7 @@ export function createCliApplication(): CliApplication {
     fileSystem,
     output,
     sandboxService,
+    runSkillCommand,
     runAutomationCommand: async (family, argumentsList) => {
       const { runAutomationCli } = await import('./automation-cli.js');
       return runAutomationCli(family, argumentsList);

@@ -28,6 +28,7 @@ function createHarness(options: {
   };
   let serverStarts = 0;
   let sandboxArguments: string[] = [];
+  const skillCalls: string[][] = [];
   let sessionCall: string[] | null = null;
   const service = createCliService({
     applicationRoot: '/application',
@@ -50,6 +51,7 @@ function createHarness(options: {
         return 7;
       },
     },
+    runSkillCommand: (args) => { skillCalls.push(args); return 8; },
     runAutomationCommand: async (_family, argumentsList) => {
       sessionCall = argumentsList;
       return 9;
@@ -69,6 +71,7 @@ function createHarness(options: {
     errorMessages,
     getServerStarts: () => serverStarts,
     getSandboxArguments: () => sandboxArguments,
+    skillCalls,
     getSessionCall: () => sessionCall,
   };
 }
@@ -83,6 +86,7 @@ test('help identifies info as an alias for status', async () => {
   const help = createHarness();
   assert.equal(await help.service.run(['--help']), 0);
   assert.match(help.logMessages.join('\n'), /info\s+Alias for status/i);
+  assert.match(help.logMessages.join('\n'), /skill .*path.*install/i);
   const info = createHarness();
   const status = createHarness();
   assert.equal(await info.service.run(['info']), 0);
@@ -170,6 +174,24 @@ test('returns a failure code for an unknown command without exiting the process'
   assert.equal(harness.getSessionCall(), null);
 });
 
+test('skill receives its own arguments only and rejects all leading service and unknown flags', async t => {
+  const check = t.mock.fn(async () => '1.2.3');
+  const h = createHarness({ getLatestPackageVersion: check });
+  for (const prefix of [['--port', '8080'], ['-p', '80'], ['--port=80'], ['--database-path=/db'],
+    ['--database-path', '/db'], ['--unknown'], ['-z'], ['--'], ['--force']]) {
+    assert.equal(await h.service.run([...prefix, 'skill', 'install']), 2);
+  }
+  assert.deepEqual(h.environment, {});
+  assert.deepEqual(h.skillCalls, []);
+  assert.equal(await h.service.run(['skill', 'install', '--target', '/home/me/cloudcli']), 8);
+  assert.equal(await h.service.run(['skill', '--help']), 8);
+  assert.equal(await h.service.run(['sandbox', 'skill']), 7);
+  assert.deepEqual(h.skillCalls, [['install', '--target', '/home/me/cloudcli'], ['--help']]);
+  assert.equal(h.getServerStarts(), 0);
+  assert.equal(check.mock.callCount(), 0);
+  assert.equal(h.getSessionCall(), null);
+});
+
 test('routes session subcommands including leading global flags', async () => {
   const harness = createHarness();
 
@@ -206,11 +228,13 @@ test('public barrel createCliApplication().run supports session subcommands', as
   try {
     const app = createCliApplication();
     assert.equal(await app.run(['session', '--help']), 0);
+    assert.equal(await app.run(['skill', '--help']), 0);
   } finally {
     process.stdout.write = originalWrite;
   }
   const output = chunks.join('');
   assert.match(output, /Usage: cloudcli session <command>/);
+  assert.match(output, /cloudcli skill install/);
 });
 
 test('cli.ts handles session subcommands with and without leading global flags', () => {

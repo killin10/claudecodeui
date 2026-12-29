@@ -21,6 +21,8 @@ async function repository(t) {
   await fs.writeFile(path.join(dir, 'package.json'), '{"name":"fixture"}\n');
   await fs.writeFile(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3}\n');
   await fs.writeFile(path.join(dir, 'index.js'), 'export {};\n');
+  await fs.mkdir(path.join(dir, 'skills/cloudcli'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'skills/cloudcli/SKILL.md'), 'A');
   git('add', '.');
   git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'init');
   await fs.mkdir(path.join(dir, 'node_modules'));
@@ -47,6 +49,13 @@ test('tree fingerprint follows tracked and untracked content, never ignored outp
   await fs.rm(path.join(dir, 'new.js'));
   await fs.rm(path.join(dir, 'index.js'));
   assert.notEqual(await treeFingerprint(dir), base, 'a deleted tracked file counts');
+});
+
+test('a tracked Skill-only change invalidates release reuse', async t => {
+  const dir = await repository(t);
+  const original = await treeFingerprint(dir);
+  await fs.writeFile(path.join(dir, 'skills/cloudcli/SKILL.md'), 'B');
+  assert.notEqual(await treeFingerprint(dir), original);
 });
 
 test('a verify stamp matches only the exact tree it was written for', async (t) => {

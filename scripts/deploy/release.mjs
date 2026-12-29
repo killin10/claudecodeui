@@ -14,6 +14,17 @@ export async function copyReleaseFiles(source, release, envFile) {
     await fs.mkdir(path.dirname(path.join(release, name)), { recursive: true });
     await fs.cp(input, path.join(release, name), { recursive: true, dereference: true });
   }
+  // Only ship this file. The recursive copy above follows nested symlinks.
+  const skill = 'skills/cloudcli';
+  for (const dir of ['skills', skill]) {
+    if (!(await fs.lstat(path.join(source, dir))).isDirectory()) throw new Error(`Expected real Skill directory: ${dir}`);
+  }
+  const input = path.join(source, skill, 'SKILL.md');
+  const stat = await fs.lstat(input);
+  if (!stat.isFile() || !stat.size) throw new Error(`Expected nonempty regular Skill file: ${input}`);
+  await fs.mkdir(path.join(release, skill), { recursive: true });
+  await fs.copyFile(input, path.join(release, skill, 'SKILL.md'), fs.constants.COPYFILE_EXCL);
+
   const manifest = runtimeManifest(JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')));
   await writeFileAtomic(path.join(release, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   await fs.symlink(envFile, path.join(release, '.env'));

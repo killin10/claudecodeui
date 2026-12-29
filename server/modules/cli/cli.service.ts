@@ -19,6 +19,7 @@ type CliServiceDependencies = {
   fileSystem: CliFileSystem;
   output: CliOutput;
   sandboxService: SandboxCommandService;
+  runSkillCommand(argumentsList: string[]): number;
   runAutomationCommand(family: 'session' | 'roz', argumentsList: string[]): Promise<number>;
   getLatestPackageVersion(): Promise<string>;
   updateGlobalPackage(): void;
@@ -26,7 +27,7 @@ type CliServiceDependencies = {
   startBrowserUseMcp(): Promise<void>;
 };
 
-const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session', 'roz']);
+const SUBCOMMANDS_WITH_OWN_ARGS = new Set(['sandbox', 'session', 'roz', 'skill']);
 
 type ParsedCliArguments = {
   command: string;
@@ -146,6 +147,7 @@ Commands:
   roz task <command>       Read Roz tasks and run history (roz --help)
   session <command>        Manage sessions via the running server (session --help)
   start            Start the CloudCLI server (default)
+  skill            Show the bundled Skill path or install its link (skill --help)
   sandbox          Manage Docker sandbox environments
   browser-use-mcp  Run Browser MCP stdio server
   status           Show configuration and data locations
@@ -231,6 +233,14 @@ export function createCliService(dependencies: CliServiceDependencies): CliAppli
   return {
     async run(argumentsList) {
       const parsedArguments = parseCliArguments(argumentsList);
+      if (parsedArguments.command === 'skill') {
+        // Never discard leading options before a filesystem write.
+        if (argumentsList[0] !== 'skill') {
+          dependencies.output.error('No options are allowed before skill. Run cloudcli skill --help.');
+          return 2;
+        }
+        return dependencies.runSkillCommand(parsedArguments.remainingArguments);
+      }
       if (parsedArguments.options.serverPort) {
         dependencies.environment.SERVER_PORT = parsedArguments.options.serverPort;
       } else if (!dependencies.environment.SERVER_PORT && dependencies.environment.PORT) {

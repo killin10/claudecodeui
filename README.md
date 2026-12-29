@@ -97,6 +97,29 @@ Open `http://localhost:3001` — all your existing sessions are discovered autom
 
 Visit the **[documentation →](https://cloudcli.ai/docs)** for full configuration options, PM2, remote server setup and more.
 
+#### CloudCLI agent Skill
+
+On macOS or Linux, use the active local deployment or a global npm install, not a checkout, `npm link` or `npx`. If you already have another CloudCLI guide installed, retire it through its original installer first to avoid duplicate instructions.
+
+```sh
+type -a cloudcli
+cloudcli skill path      # Print the source directory only. Read SKILL.md there to preview.
+cloudcli skill install   # Link $HOME/.agents/skills/cloudcli once. Save the printed source.
+```
+
+For a different discovery directory, use `cloudcli skill install --target "$HOME/my-agent/skills/cloudcli"` **instead**. Specify the final absolute link under your home, outside the package and deployment. Custom parents must already exist and cannot be symlinks. Run as your own user. Installation never overwrites conflicts or changes agent settings. Check discovery in a new session.
+
+The link follows the local deployment's `current` or upgrades within the same npm prefix. Before switching sources or uninstalling, verify the parents are real directories and compare the **literal** link with your saved absolute source:
+
+```sh
+link="$HOME/.agents/skills/cloudcli"  # Or your custom target
+test -L "$link" && readlink "$link"
+# Only after confirming ownership, an exact match and intent to remove:
+# unlink "$link"
+```
+
+Never add a trailing slash or recursively delete the directory. Leave unverified or unfamiliar links alone. Uninstalling CloudCLI does not remove them. See [local release behavior](docs/local-deployment.md#cloudcli-skill), [ordinary sessions](docs/session-cli.md) and [read-only Roz queries](docs/roz-cli.md).
+
 #### Docker Sandboxes (Experimental)
 
 Run agents in isolated sandboxes with hypervisor-level isolation. Starts Claude Code by default. Requires the [`sbx` CLI](https://docs.docker.com/ai/sandboxes/get-started/).

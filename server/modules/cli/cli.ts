@@ -2,6 +2,10 @@
 
 async function runCli(): Promise<number> {
   const argv = process.argv.slice(2);
+  if (argv[0] === 'skill') {
+    const { runSkillCommand } = await import('./skill-command.js');
+    return runSkillCommand(argv.slice(1));
+  }
   // Direct HTTP client invocations skip server env bootstrap. Leading global flags
   // still go through the full CLI application.
   if (argv[0] === 'session' || argv[0] === 'roz') {

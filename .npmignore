@@ -1,6 +1,7 @@
 
 *.md
 !README.md
+!skills/cloudcli/SKILL.md
 .env*
 .gitignore
 .nvmrc

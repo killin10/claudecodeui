@@ -76,6 +76,7 @@ export function createCliApplication() {
     },
     output: { log: () => undefined, error: () => undefined },
     sandboxService: { execute: async () => 0 },
+    runSkillCommand: () => 0,
     runAutomationCommand: async () => 0,
     getLatestPackageVersion: async () => '1.0.0',
     updateGlobalPackage: () => undefined,
@@ -131,7 +132,8 @@ export function createCliApplication() {
 
     const childEnvironment = { ...process.env };
     delete childEnvironment.VITE_IS_PLATFORM;
-    delete childEnvironment.DATABASE_PATH;
+    childEnvironment.DATABASE_PATH = ':memory:';
+    childEnvironment.HOME = fixtureRoot;
     const stdout = execFileSync(
       process.execPath,
       [
@@ -157,6 +159,20 @@ export function createCliApplication() {
     await rm(fixtureRoot, { recursive: true, force: true });
   }
 }
+
+test('direct skill invocation does not import server environment or application', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'skill bootstrap '));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const cli = path.join(home, 'server/modules/cli');
+  await mkdir(cli, { recursive: true });
+  await copyFile(path.join(testDirectory, '../cli.ts'), path.join(cli, 'cli.ts'));
+  await writeFile(path.join(home, 'server/load-env.ts'), 'throw Error("unexpected server bootstrap")');
+  await writeFile(path.join(cli, 'skill-command.ts'), 'export function runSkillCommand(args) { console.log(JSON.stringify(args)); return 0; }');
+  const result = execFileSync(process.execPath, [
+    path.join(applicationRoot, 'node_modules/tsx/dist/cli.mjs'), path.join(cli, 'cli.ts'), 'skill', 'install',
+  ], { cwd: home, encoding: 'utf8', env: { HOME: home, DATABASE_PATH: ':memory:', npm_config_prefix: path.join(home, 'prefix') } });
+  assert.deepEqual(JSON.parse(result), ['install']);
+});
 
 test('CLI bootstrap selects Platform authentication and cloud runtime from .env', async () => {
   const result = await runCliBootstrapFixture(true);
