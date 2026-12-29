@@ -1,7 +1,6 @@
 import { createContext, useContext } from 'react';
 
 import type { RozPresence } from '@shared/roz';
-import type { useLastConversation } from '@/modules/roz/hooks/useLastConversation';
 import type { useOpenThreads } from '@/modules/roz/hooks/useThreadPages';
 import type { useRozUnread } from '@/modules/roz/hooks/useRozUnread';
 
@@ -12,7 +11,6 @@ export const RozPresenceContext = createContext<{
   unread: boolean;
   threads?: RozPresence['threads'];
   refreshPresence?: () => void;
-  conversation?: ReturnType<typeof useLastConversation>;
   active?: ReturnType<typeof useOpenThreads>['listing'];
   threadChanged?: ReturnType<typeof useOpenThreads>['applyThread'];
   statuses?: ReadonlyMap<string, RozPresence['threads'][number]>;

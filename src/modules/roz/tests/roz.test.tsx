@@ -2634,28 +2634,17 @@ describe('roz UI', () => {
     }
   });
 
-  it('confirms the same visible route once per owner even without remounting RozPage', async () => {
-    rozApi.tasks.mockImplementation(async () => Response.json([]));
-    rozApi.settings.mockImplementation(async () => Response.json({}));
-    rozApi.events.mockImplementation(async () => Response.json([]));
-    rozApi.archive.mockImplementation(async () => Response.json({ before: null, turns: [] }));
-    const remember = vi.fn();
-    const page = (owner: string) => <MemoryRouter initialEntries={['/roz']}>
-      <RozPresenceContext.Provider value={{ owner, mainSessionRunning: false, unread: false, conversation: {
-        last: 'main', workspace: undefined, remember: id => remember(owner, id), forget: vi.fn(),
-        entry: { to: '/roz', state: { rozChat: true, rozRestore: { owner, target: 'main' } } },
-      } }}>
-        <RozPage sessionState={{
-          sessionId: 'main-' + owner, hasSession: true, ready: true, error: '', retry: vi.fn(),
-          execution: { provider: 'pi', model: '', effort: '', permissionMode: 'default', updateDefaults: vi.fn() },
-        }}>chat</RozPage>
-      </RozPresenceContext.Provider>
-    </MemoryRouter>;
-    const view = render(page('7'));
-    view.rerender(page('8'));
-    view.rerender(page('8'));
-    view.rerender(page(''));
-    await waitFor(() => expect(remember.mock.calls).toEqual([['7', undefined], ['8', undefined]]));
+  it('keeps the current Side Chat link on its own tab but does not restore it from Tasks', () => {
+    const threadId = '11111111-1111-4111-8111-111111111111';
+    const view = render(<MemoryRouter initialEntries={['/roz?thread=' + threadId]}>
+      <RozPage sessionState={{
+        threadId, sessionId: '', hasSession: false, ready: false, error: '', retry: vi.fn(),
+      }}>chat</RozPage>
+    </MemoryRouter>);
+    const nav = view.container.querySelector('.roz-header nav')!;
+    expect(nav.querySelector('a')?.getAttribute('href')).toBe('/roz?thread=' + threadId);
+    fireEvent.click(nav.querySelector('a[href="/roz/tasks"]')!);
+    expect(nav.querySelector('a')?.getAttribute('href')).toBe('/roz');
   });
 
   it('updates all Roz navigation labels on rename and reset without remounting', async () => {

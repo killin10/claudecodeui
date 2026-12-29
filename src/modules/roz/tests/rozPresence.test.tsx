@@ -329,7 +329,7 @@ it.each(['initial', 'refresh'])('recovers a failed %s title read on reconnect wi
   expect(fixture.titles).toHaveBeenCalledTimes(reads + 1);
 });
 
-it('isolates memory and aborts late title pages on account switch', async () => {
+it('ignores legacy entry storage updates and aborts late title pages on account switch', async () => {
   active(4);
   let finish!: (response: Response) => void;
   fixture.titles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -338,11 +338,10 @@ it('isolates memory and aborts late title pages on account switch', async () => 
   const view = mount('/workspace');
   await waitFor(() => expect(finish).toBeDefined());
   const target = () => screen.getAllByRole('link', { name: '小维' })[0].getAttribute('href');
-  expect(target()).toBe('/roz?thread=' + topics[2].id);
+  expect(target()).toBe('/roz');
   fireEvent(window, new StorageEvent('storage', { key, newValue: topics[1].id }));
-  expect(target()).toBe('/roz?thread=' + topics[1].id);
+  expect(target()).toBe('/roz');
   fixture.owner = 'a:b';
-  localStorage.setItem('roz.lastConversation:v1:a%3Ab', 'invalid');
   active(0);
   view.rerender(<MemoryRouter><Workspace /></MemoryRouter>);
   expect(fixture.titles.mock.calls[0][2].signal.aborted).toBe(true);

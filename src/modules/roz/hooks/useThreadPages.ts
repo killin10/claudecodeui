@@ -107,7 +107,6 @@ export function useOpenThreads() {
     if (change === 'archive' && typeof threadId === 'string') {
       cancel();
       setItems(rows => rows?.filter(row => row.id !== threadId));
-      return threadId;
     }
   }, [cancel, setItems]);
 

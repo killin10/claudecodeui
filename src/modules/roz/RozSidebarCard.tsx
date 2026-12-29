@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { NavLink, useInRouterContext } from 'react-router-dom';
+import { Link, useInRouterContext, useLocation, useMatch } from 'react-router-dom';
 
-import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
 import { SidebarNewThread, SidebarThreads } from '@/modules/roz/SidebarThreads';
 import { RozMessageDot } from '@/modules/roz/RozMessageDot';
 import { RozAvatar, RozRobotIcon } from '@/modules/roz/RozAvatar';
@@ -38,14 +37,7 @@ function presenceDescription(title: string, subtitle: string, overview: RozOverv
   return [...new Set(labels)].join(' · ');
 }
 
-function useReturnEntry() {
-  const { conversation, active } = useMainPresence();
-  const { t } = useTranslation('roz');
-  const id = conversation?.last;
-  const target = !id || id === 'main' ? t('threadMain')
-    : active?.items?.find(item => item.id === id)?.title ?? t('threadSide');
-  return { link: conversation?.entry ?? { to: ROZ_CONVERSATION_PATH }, target };
-}
+const MAIN_LINK = { to: ROZ_CONVERSATION_PATH, state: { rozChat: true } };
 
 type RozSidebarCardProps = {
   variant?: 'expanded' | 'collapsed';
@@ -56,14 +48,16 @@ type RozSidebarCardProps = {
  * Elevated top-of-sidebar entry for Roz showing live presence and task status.
  * Used by the `sidebar` module (`SidebarHeader` and `SidebarCollapsed`).
  */
-export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardProps) {
-  const inRouter = useInRouterContext();
+export function RozSidebarCard(props: RozSidebarCardProps) {
+  return useInRouterContext() ? <SidebarCard {...props} /> : null;
+}
+
+function SidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardProps) {
   const { t } = useTranslation('roz');
   const overview = useRozOverview();
-
-  const { link, target } = useReturnEntry();
-
-  if (!inRouter) return null;
+  const { search } = useLocation();
+  // NavLink only matches the pathname, which Side Chats share with Main.
+  const isActive = useMatch(ROZ_CONVERSATION_PATH) && !new URLSearchParams(search).has('thread');
 
   const title = overview.displayName;
   const subtitle = resolveSubtitle(overview, t);
@@ -71,22 +65,21 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   const tooltip = presenceDescription(title, subtitle, overview, t);
   const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.runningCount > 0);
   if (variant === 'collapsed') {
-    const description = [tooltip, t('threadReturn', { title: target }),
+    const description = [tooltip, t('threadReturn', { title: t('threadMain') }),
       overview.pendingCount && t('statusWaiting', { count: overview.pendingCount }),
       overview.runningCount && t('statusActive', { count: overview.runningCount })].filter(Boolean).join(' · ');
     return (
-      <NavLink
-        {...link}
+      <Link
+        {...MAIN_LINK}
+        aria-current={isActive ? 'page' : undefined}
         title={description}
         aria-label={title}
         aria-description={description}
-        className={({ isActive }) =>
-          `relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
-            isActive
-              ? 'bg-card ring-1 ring-teal-600/45 shadow-sm dark:ring-teal-400/45'
-              : 'hover:bg-card/80'
-          } ${className}`
-        }
+        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
+          isActive
+            ? 'bg-card shadow-sm ring-1 ring-teal-600/45 dark:ring-teal-400/45'
+            : 'hover:bg-card/80'
+        } ${className}`}
       >
         <RozAvatar state={overview.visualState} size="sm" />
         {overview.unread && (
@@ -103,10 +96,18 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
             {overview.pendingCount > 9 ? '9+' : overview.pendingCount}
           </span>
         )}
-      </NavLink>
+      </Link>
     );
   }
 
+  const surface =
+    overview.visualState === 'attention'
+      ? isActive
+        ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
+        : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
+      : isActive
+        ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
+        : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
   const subtitleTone =
     overview.visualState === 'attention'
       ? 'text-amber-700 dark:text-amber-300'
@@ -115,22 +116,13 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
   return (
     <div className={className}>
       <div className="relative">
-        <NavLink
-          {...link}
+        <Link
+          {...MAIN_LINK}
+          aria-current={isActive ? 'page' : undefined}
           aria-label={title}
           aria-description={tooltip}
           title={tooltip}
-          className={({ isActive }) => {
-            const surface =
-              overview.visualState === 'attention'
-                ? isActive
-                  ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.08] via-card to-card shadow-sm ring-1 ring-amber-500/15'
-                  : 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.08] via-card/90 to-card hover:border-amber-500/50 hover:shadow-sm'
-                : isActive
-                  ? 'border-teal-600/45 bg-gradient-to-br from-teal-500/[0.06] via-card to-card shadow-sm ring-1 ring-teal-600/15 dark:border-teal-400/45 dark:from-teal-400/10 dark:ring-teal-400/15'
-                  : 'border-border/80 bg-card/65 hover:border-teal-600/30 hover:bg-card hover:shadow-sm dark:hover:border-teal-400/30';
-            return `group flex w-full items-center gap-2.5 rounded-xl border py-2 pe-11 ps-2.5 transition-all duration-150 ${surface}`;
-          }}
+          className={`group flex w-full items-center gap-2.5 rounded-xl border py-2 pe-11 ps-2.5 transition-all duration-150 ${surface}`}
         >
           <RozAvatar state={overview.visualState} size="md" />
           <div className="min-w-0 flex-1 text-left">
@@ -152,7 +144,7 @@ export function RozSidebarCard({ variant = 'expanded', className = '' }: RozSide
               <span className={overview.visualState === 'paused' ? '[overflow-wrap:anywhere]' : 'truncate'}>{subtitle}</span>
             </p>
           </div>
-        </NavLink>
+        </Link>
         <SidebarNewThread />
       </div>
       <SidebarThreads />
@@ -168,7 +160,6 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
   const inRouter = useInRouterContext();
   const { t } = useTranslation('roz');
   const overview = useRozOverview();
-  const { link } = useReturnEntry();
 
   if (!inRouter) return null;
 
@@ -188,8 +179,8 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
   const isWorking = !overview.paused && overview.visualState !== 'attention' && (overview.mainSessionRunning || overview.runningCount > 0);
 
   return (
-    <NavLink
-      {...link}
+    <Link
+      {...MAIN_LINK}
       aria-label={title}
       aria-description={tooltip}
       title={chipTitle}
@@ -207,6 +198,6 @@ export function RozHeaderChip({ className = '' }: { className?: string }) {
           {overview.pendingCount > 9 ? '9+' : overview.pendingCount}
         </span>
       )}
-    </NavLink>
+    </Link>
   );
 }

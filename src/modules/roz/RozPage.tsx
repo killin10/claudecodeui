@@ -58,7 +58,6 @@ function listenWidth(listener: () => void) {
 }
 
 type RozSessionShellState = {
-  invalidRestore?: string;
   thread?: RozThreadDetail;
   threadId?: string;
   sessionId: string;
@@ -354,7 +353,7 @@ export function RozPage({
   const threadId = sessionState?.threadId;
   const thread = sessionState?.thread;
   const archived = !!thread?.archivedAt;
-  const { owner, conversation } = useMainPresence();
+  const { owner } = useMainPresence();
   // Main's unsent Follow-up remains frozen while other conversations own the composer.
   const savedReference = useState<Followup>();
   const [referenceOwner, setReferenceOwner] = useState(owner);
@@ -395,35 +394,6 @@ export function RozPage({
   const outputLine = location.state?.rozOutputLine;
   const requestedSession = typeof location.state?.rozObserveSessionId === 'string' ? location.state.rozObserveSessionId : '';
   const chatVisible = main && ready && activeTab === 'chat';
-  const visit = owner ? owner + ':' + location.key : '';
-  const rememberedVisit = useRef<string>();
-  const remember = conversation?.remember;
-  const forget = conversation?.forget;
-  const invalidRestore = sessionState?.invalidRestore;
-  useEffect(() => {
-    if (!main || !threadId) return;
-    if (archived || invalidRestore === threadId) {
-      if (archived) rememberedVisit.current = undefined;
-      forget?.(threadId);
-    }
-    if (invalidRestore === threadId) {
-      navigate('/roz', { replace: true, state: { rozFallback: threadId } });
-    }
-  }, [main, archived, invalidRestore, threadId, forget, navigate]);
-  useEffect(() => {
-    if (!visit || !chatVisible || !sessionState || sessionState.error || !remember || archived || invalidRestore || outputPath
-      || (threadId && thread?.id !== threadId) || rememberedVisit.current === visit) return;
-    const confirm = () => {
-      if (document.visibilityState !== 'visible' || rememberedVisit.current === visit) return;
-      rememberedVisit.current = visit;
-      // A late fallback must not replace a different conversation selected in another tab.
-      if (!location.state?.rozFallback || conversation?.last === 'main') remember(threadId);
-    };
-    confirm();
-    document.addEventListener('visibilitychange', confirm);
-    return () => document.removeEventListener('visibilitychange', confirm);
-  }, [chatVisible, sessionState, remember, archived, invalidRestore, outputPath, threadId, thread?.id,
-    visit, location.state, conversation?.last]);
 
   // Select Chat on arrival, not on every tab change while the hash stays in the URL.
   const lastNavigation = useRef<string>();
@@ -568,8 +538,7 @@ export function RozPage({
   const showReadyHint =
     statusChips.length === 0 && !overview.mainSessionRunning && overview.activeCount === 0 && !overview.paused;
 
-  const destination = main ? threadId : conversation?.workspace ?? conversation?.last;
-  const conversationUrl = destination && destination !== 'main' ? '/roz?thread=' + encodeURIComponent(destination) : '/roz';
+  const conversationUrl = main && threadId ? '/roz?thread=' + encodeURIComponent(threadId) : ROZ_CONVERSATION_PATH;
   statusChips.reverse();
   const extraWaiting = (issues || overview.paused) && overview.pendingCount
     ? t('statusWaiting', { count: overview.pendingCount }) : '';

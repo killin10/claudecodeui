@@ -132,7 +132,6 @@ function ProjectMainRegion({
       mobileMenu={isMobile && <MobileMenuButton onMenuClick={handleOpenSidebar} />}
       sessionState={{
         threadId: roz.threadId,
-        invalidRestore: roz.invalidRestore,
         thread: roz.thread,
         sessionId: roz.id,
         hasSession,

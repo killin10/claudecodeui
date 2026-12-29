@@ -256,11 +256,22 @@ it('discards an outstanding page after returning to Main even if the transport i
   expect(screen.getByTestId('feed').textContent).toBe('');
 });
 
-it('never falls back to Main for invalid routes or unresolved legacy anchors', async () => {
-  const view = mount('/roz?thread=');
+it.each(['', 'invalid', id + '&thread=' + id])('replaces a malformed thread link (%s) with Main before fetching details', async query => {
+  mount('/roz?thread=' + query + '#roz-event-42');
+  await screen.findByLabelText('main');
+  expect(screen.getByTestId('url').textContent).toBe('');
+  expect(api.roz.thread).not.toHaveBeenCalled();
+  expect(api.roz.openSession).toHaveBeenCalledTimes(1);
+});
+
+it('keeps unresolved legacy anchors on an error instead of opening Main', async () => {
+  vi.spyOn(api.roz, 'eventLocation').mockResolvedValue(Response.json({}, { status: 404 }));
+  mount('/roz#roz-event-42');
   await screen.findByRole('alert');
   expect(api.roz.openSession).not.toHaveBeenCalled();
-  view.unmount();
+});
+
+it('locates a legacy event before binding its Side Chat', async () => {
   vi.spyOn(api.roz, 'eventLocation').mockResolvedValue(Response.json({ eventId: 42, threadId: id, url }));
   mount('/roz#roz-event-42');
   await screen.findByLabelText('side');
@@ -412,55 +423,49 @@ it('reads all archive pages in order without binding and restores only on reques
   expect(restore).toHaveBeenCalledWith(id, expect.objectContaining({ version: 3 }), expect.anything());
 });
 
-it.each([0, 1, 2])('returns from a project through entry %i without a switcher and remembers Main', async index => {
-  mount(url);
-  await screen.findByLabelText('side');
-  expect(localStorage.getItem(memory)).toBe(id);
-  fireEvent.click(screen.getByText('Project'));
-  const links = entries();
-  expect(links[index].getAttribute('href')).toBe(url);
-  fireEvent.click(links[index]);
-  await screen.findByLabelText('side');
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(api.roz.threads).toHaveBeenCalledTimes(1);
-  fireEvent.click(within(screen.getByRole('heading', { level: 1 })).getByRole('link'));
+it.each([0, 1, 2])('opens Main from both a project and a Side Chat via Roz entry %i', async index => {
+  localStorage.setItem(memory, id);
+  mount('/workspace');
+  const entry = () => entries()[index];
+  expect(entry().getAttribute('href')).toBe('/roz');
+  fireEvent.click(entry());
   await screen.findByLabelText('main');
-  expect(localStorage.getItem(memory)).toBe('main');
-});
 
-it.each(['archive', '404', 'timeout', '401', '500', 'binding404'])('distinguishes restore failures: %s', async failure => {
-  localStorage.setItem(memory, id);
-  const missing = Response.json({ error: 'Missing' }, { status: 404 });
-  if (failure === 'binding404') vi.mocked(api.roz.openSession).mockResolvedValueOnce(missing);
-  else if (failure === 'timeout') vi.mocked(api.roz.thread).mockRejectedValueOnce(new TypeError('timeout'));
-  else vi.mocked(api.roz.thread).mockResolvedValueOnce(failure === 'archive'
-    ? Response.json({ ...thread, archivedAt: 10 }) : Response.json({ error: 'Missing' }, { status: Number(failure) }));
-  mount('/workspace');
-  fireEvent.click(entries()[0]);
-  if (failure === 'archive' || failure === '404') {
-    await screen.findByLabelText('main');
-    expect(screen.getByTestId('url').textContent).toBe('');
-    expect(localStorage.getItem(memory)).toBe('main');
-    expect(api.roz.openSession).toHaveBeenCalledTimes(1);
-  } else {
-    await screen.findByRole('alert');
-    expect(localStorage.getItem(memory)).toBe(id);
-    expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
-  }
-  expect(api.roz.thread).toHaveBeenCalledTimes(1);
-});
-
-it('consumes restore before a later archive and keeps the current reader on history', async () => {
-  localStorage.setItem(memory, id);
-  mount('/workspace');
-  fireEvent.click(entries()[0]);
+  const side = await screen.findByTitle(thread.title);
+  expect(side.getAttribute('href')).toBe(url);
+  expect(side.hasAttribute('aria-current')).toBe(false);
+  fireEvent.click(side);
   await screen.findByLabelText('side');
-  vi.spyOn(api.roz, 'threadHistory').mockResolvedValue(Response.json({ before: null, entries: [] }));
-  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({ ...thread, archivedAt: 11 }));
-  act(() => [...listeners].forEach(listener => listener({ kind: 'roz_thread_changed', threadId: id, change: 'archive' })));
-  await screen.findByText('Restore');
   expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
-  expect(entries()[0].getAttribute('href')).toBe('/roz');
+  expect(side.getAttribute('aria-current')).toBe('page');
+  expect(entry().hasAttribute('aria-current')).toBe(false);
+  expect(entry().getAttribute('href')).toBe('/roz');
+
+  fireEvent.click(entry());
+  await screen.findByLabelText('main');
+  expect(screen.getByTestId('url').textContent).toBe('');
+  expect(side.hasAttribute('aria-current')).toBe(false);
+  expect(entries()[0].getAttribute('aria-current')).toBe('page');
+  expect(entries()[1].getAttribute('aria-current')).toBe('page');
+  expect(localStorage.getItem(memory)).toBe(id);
+});
+
+it('replaces a missing Side Chat deep link with Main', async () => {
+  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  mount(url);
+  await screen.findByLabelText('main');
+  expect(screen.getByTestId('url').textContent).toBe('');
+  expect(api.roz.openSession).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.roz.openSession).mock.calls[0][0]?.threadId).toBeUndefined();
+});
+
+it.each(['timeout', '401', '500', 'binding404'])('does not redirect on a %s error', async failure => {
+  if (failure === 'timeout') vi.mocked(api.roz.thread).mockRejectedValueOnce(new TypeError('timeout'));
+  else if (failure === 'binding404') vi.mocked(api.roz.openSession).mockResolvedValueOnce(Response.json({}, { status: 404 }));
+  else vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({}, { status: Number(failure) }));
+  mount(url);
+  await screen.findByRole('alert');
+  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
 });
 
 it('cancels creation in place, then opens one new thread without visiting Main', async () => {
@@ -481,10 +486,8 @@ it('cancels creation in place, then opens one new thread without visiting Main',
   expect(api.roz.openSession).toHaveBeenCalledTimes(1);
 });
 
-it('never replays a consumed recovery intent through history', async () => {
-  localStorage.setItem(memory, id);
-  mount('/workspace');
-  fireEvent.click(entries()[0]);
+it('keeps archived Side Chats readable through browser history', async () => {
+  mount(url);
   await screen.findByLabelText('side');
   fireEvent.click(screen.getByText('Project'));
   vi.spyOn(api.roz, 'threadHistory').mockResolvedValue(Response.json({ before: null, entries: [] }));
@@ -494,57 +497,13 @@ it('never replays a consumed recovery intent through history', async () => {
   expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
 });
 
-it('does not redirect or forget a newer selection on a late 404', async () => {
+it('does not leave the project on a late thread 404', async () => {
   let release!: (response: Response) => void;
   vi.mocked(api.roz.thread).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-  localStorage.setItem(memory, id);
-  mount('/workspace');
-  fireEvent.click(entries()[0]);
+  mount(url);
   await waitFor(() => expect(release).toBeDefined());
   fireEvent.click(screen.getByText('Project'));
-  const second = id.replace('11111111-', '22222222-');
-  localStorage.setItem(memory, second);
-  fireEvent(window, new StorageEvent('storage', { key: memory, newValue: second }));
   await act(async () => release(Response.json({}, { status: 404 })));
   expect(api.roz.openSession).not.toHaveBeenCalled();
-  expect(localStorage.getItem(memory)).toBe(second);
-  expect(entries()[0].getAttribute('href')).toBe('/roz?thread=' + second);
-});
-
-it('records a visible binding once and ignores later focus after a storage update', async () => {
-  let visibility: DocumentVisibilityState = 'hidden';
-  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
-  mount(url);
-  await screen.findByLabelText('side');
-  expect(localStorage.getItem(memory)).toBeNull();
-  visibility = 'visible';
-  fireEvent(document, new Event('visibilitychange'));
-  expect(localStorage.getItem(memory)).toBe(id);
-  localStorage.setItem(memory, 'main');
-  fireEvent(window, new StorageEvent('storage', { key: memory, newValue: 'main' }));
-  expect(entries()[0].getAttribute('href')).toBe('/roz');
-  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
-  fireEvent.focus(window);
-  await waitFor(() => expect(api.roz.openSession).toHaveBeenCalledTimes(2));
-  expect(localStorage.getItem(memory)).toBe('main');
-});
-
-it('retains a usable target when writes are forbidden even with empty presence', async () => {
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
-  vi.mocked(api.roz.presence).mockImplementation(async () => Response.json({ threads: [], latestId: 0 }));
-  mount(url);
-  await screen.findByLabelText('side');
-  fireEvent.click(screen.getByText('Project'));
-  expect(entries()[0].getAttribute('href')).toBe(url);
-  expect(localStorage.getItem(memory)).toBeNull();
-});
-
-it('keeps an explicit missing thread error in place without changing memory', async () => {
-  localStorage.setItem(memory, 'main');
-  vi.mocked(api.roz.thread).mockResolvedValueOnce(Response.json({}, { status: 404 }));
-  mount(url);
-  await screen.findByRole('alert');
-  expect(screen.getByTestId('url').textContent).toBe('?thread=' + id);
-  expect(localStorage.getItem(memory)).toBe('main');
-  expect(api.roz.openSession).not.toHaveBeenCalled();
+  expect(screen.queryByRole('banner')).toBeNull();
 });

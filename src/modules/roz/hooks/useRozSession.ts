@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useAuth } from '@/modules/auth';
@@ -35,7 +35,7 @@ type RozSessionBinding =
   };
 
 type RozSessionState = RozSessionBinding & {
-  displayName: string; retry: () => void; thread?: RozThreadDetail; threadId?: string; invalidRestore?: string;
+  displayName: string; retry: () => void; thread?: RozThreadDetail; threadId?: string;
 };
 
 const empty: RozSessionBinding = { ready: false, id: '', error: '' };
@@ -97,6 +97,7 @@ export function useRozSession(
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const { user } = useAuth();
   const owner = String(user?.id ?? user?.username ?? '');
+  const navigate = useNavigate();
   const route = useThreadRoute(open, owner, attempt);
   // Tasks and Settings keep the last conversation mounted. A different owner or
   // query invalidates its selection synchronously, before any effects can run.
@@ -110,22 +111,6 @@ export function useRozSession(
     setBinding(empty);
     setThread(undefined);
   }
-  const { key, state } = useLocation();
-  const navigation = useNavigationType();
-  const restore = useRef<string>();
-  // Only the first detail resolution of a fresh entry click may redirect. POP includes reload.
-  const [failedVisit, setFailedVisit] = useState<string>();
-  const intent = state?.rozRestore;
-  const visit = open && !invalid && navigation !== 'POP' && owner && intent?.owner === owner
-    && threadId && intent.target === threadId ? JSON.stringify([key, owner, threadId]) : undefined;
-  useLayoutEffect(() => {
-    restore.current = visit;
-  }, [visit]);
-  // A same-address click on an already open conversation must not arm the next revalidation.
-  useLayoutEffect(() => {
-    if (binding.ready) restore.current = undefined;
-  }, [binding.ready, visit]);
-  const invalidRestore = visit && failedVisit === visit ? threadId : undefined;
 
   // A menu pick must finish saving before the workspace accepts the next message.
   const savingDefaults = useRef<AbortController>();
@@ -179,7 +164,12 @@ export function useRozSession(
 
   const bindEnabled = open && (!route.locating || binding.ready);
   useEffect(() => {
-    if (invalid) return;
+    const returnToMain = () => navigate('/roz', { replace: true, state: { rozChat: true } });
+    if (invalid) {
+      // A failed legacy event lookup has no thread parameter and must remain retryable.
+      if (threadId !== undefined) returnToMain();
+      return;
+    }
     if (!bindEnabled) {
       setBinding((previous) =>
         previous.ready || previous.error ? markNotReady(previous) : previous,
@@ -195,23 +185,15 @@ export function useRozSession(
     const { signal } = controller;
     async function bind() {
       if (threadId) {
-        const pending = restore.current;
         const response = await api.roz.thread(threadId, { signal });
         if (!current || signal.aborted) throw new Error();
-        if (response.status === 404 && pending && pending === restore.current) {
-          setFailedVisit(pending);
-          restore.current = undefined;
+        if (response.status === 404) {
+          returnToMain();
           return;
         }
         const detail = await readApiJson<RozThreadDetail>(response);
         if (!current || signal.aborted) throw new Error();
         if (detail.id !== threadId) throw new Error(t('messages.notFound'));
-        const restoring = pending && pending === restore.current;
-        restore.current = undefined;
-        if (detail.archivedAt && restoring) {
-          setFailedVisit(pending);
-          return;
-        }
         setThread(detail);
         if (detail.archivedAt) {
           setBinding(empty);
@@ -265,7 +247,6 @@ export function useRozSession(
       })
       .catch((cause: Error) => {
         if (!current || savingDefaults.current) return;
-        restore.current = undefined;
         const message = controller.signal.aborted || cause instanceof TypeError
           ? t('messages.networkError')
           : cause.message;
@@ -277,7 +258,7 @@ export function useRozSession(
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [bindEnabled, owner, threadId, invalid, attempt, t, updateDefaults]);
+  }, [bindEnabled, owner, threadId, invalid, attempt, t, updateDefaults, navigate]);
 
   useEffect(() => {
     if (!open) return;
@@ -297,12 +278,12 @@ export function useRozSession(
   }, [open, retry, subscribe, threadId]);
 
   return useMemo<RozSessionState>(() => {
-    const base = { retry, displayName, threadId, invalidRestore };
+    const base = { retry, displayName, threadId };
     if (invalid) return { ...base, ...empty, error: t('messages.notFound') };
     if (route.locating) return { ...base, ...markNotReady(binding) };
     const state = { ...binding, ...base, thread };
     return binding.execution
       ? { ...state, execution: { ...binding.execution, displayTitle: displayName } }
       : state;
-  }, [binding, retry, displayName, thread, threadId, route.locating, invalid, invalidRestore, t]);
+  }, [binding, retry, displayName, thread, threadId, route.locating, invalid, t]);
 }

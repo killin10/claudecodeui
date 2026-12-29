@@ -10,7 +10,7 @@ import SidebarHeader from '@/modules/sidebar/SidebarHeader';
 
 function CurrentPath() {
   const location = useLocation();
-  expect(location.state?.rozSwitcher).toBeUndefined();
+  if (location.pathname === '/roz') expect(location.state).toEqual({ rozChat: true });
   return <output>{location.pathname}</output>;
 }
 
