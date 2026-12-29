@@ -14,14 +14,13 @@ import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage, RozChoiceDraft } from '@/shared/types';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
-import { applyRozReplyPrefix, isCliDefaultSentinel } from '@/shared/utils';
+import { applyRozReplyPrefix, createRozMessageReply, isCliDefaultSentinel } from '@/shared/utils';
 import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { ChatChoices } from '@/modules/roz/ChatChoices';
-import { parseChatChoices } from '@/modules/roz/utils/chatChoices';
 import { useMessageReply, useReplyDrafts } from '@/modules/roz/hooks/useMessageReply';
 import { FollowupsPanel, FollowupsProvider } from '@/modules/roz/FollowupsPanel';
 import { useFollowupNavigation } from '@/modules/roz/hooks/useFollowupNavigation';
@@ -48,7 +47,7 @@ import {
   parseRozReplyEventId,
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
-import { rozChoiceSuffix, taskDisplayStatus } from '@shared/roz';
+import { parseChatChoices, rozChoiceSuffix, taskDisplayStatus } from '@shared/roz';
 import type { Followup, RozArchivedMainPage, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
 
 const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
@@ -91,6 +90,7 @@ function useChatChoices(scope: string) {
     const key = JSON.stringify([session, reply.message.id, suffix]);
     const saved = drafts.current.get(scope);
     return { body, after: <ChatChoices key={key} choices={choices} reply={reply}
+      target={createRozMessageReply(session, reply.message, body)}
       saved={saved?.key === key ? saved.draft : undefined} save={draft => drafts.current.set(scope, { key, draft })} /> };
   }, [scope]);
 }

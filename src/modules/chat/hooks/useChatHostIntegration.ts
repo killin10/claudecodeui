@@ -100,7 +100,7 @@ export function useChatHostIntegration({
   }, [target]);
   const assistantReply = useMemo<ChatAssistantReply | undefined>(() => target && ({
     message: target.message, busy: target.busy,
-    sendText: async text => latest.current === target && !target.busy ? target.sendHostText(text) : 'failed',
+    sendText: async (...args) => latest.current === target && !target.busy ? target.sendHostText(...args) : 'failed',
   }), [target]);
 
   const reference = hostExtension?.draftReference;

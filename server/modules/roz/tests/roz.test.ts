@@ -2480,7 +2480,7 @@ test('Roz RuntimeRunInterceptor routes bound sessions through runRozChat and lea
     'hello Roz',
     { sessionId: boundSessionId, projectPath: '/wrong/path', followupReceipt: '0'.repeat(32),
       rozMessageReply: { session: boundSessionId, nativeId: 'msg-1', role: 'system', untrusted: false,
-        body: '🌊'.repeat(300) + 'omitted' + '尾'.repeat(1200) } },
+        body: '🌊'.repeat(300) + 'omitted' + '尾'.repeat(1200) + '\n```roz-choices\nv1 single\n- A\n- B\n```' } },
     { userId: owner, send() {} },
     fakeCreateRuntimeContext,
   );

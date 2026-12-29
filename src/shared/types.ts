@@ -491,7 +491,7 @@ export type RozChoiceDraft = { selected: string[]; text: string };
 export type ChatAssistantReply = {
   message: ChatMessage;
   busy: boolean;
-  sendText: (text: string) => Promise<'sent' | 'draft' | 'failed'>;
+  sendText: (text: string, hostReference?: ChatMessage['hostReference']) => Promise<'sent' | 'draft' | 'failed'>;
 };
 
 /** Generic host-extension contract allowing outer feature modules to extend Chat without reverse imports. */

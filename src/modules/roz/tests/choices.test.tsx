@@ -4,9 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { RozTaskEventCard } from '@/modules/roz/RozTaskEventCard';
-import { parseChatChoices } from '@/modules/roz/utils/chatChoices';
 import { api } from '@/shared/api';
-import { parseRozChoices, type RozTaskEvent } from '@shared/roz';
+import { parseChatChoices, parseRozChoices, rozReplyBody, type RozTaskEvent } from '@shared/roz';
 
 const fence = '```roz-choices\nv1 single\n- [推荐] A | Details\n- B\n```';
 const prompt = 'Choose?\n' + fence;
@@ -25,6 +24,7 @@ it.each([
   for (const mode of ['single', 'multiple']) {
     const parsed = parseChatChoices(body + '\n' + fence.replace('single', mode));
     expect(parsed?.body).toBe(body);
+    expect(rozReplyBody((body + '\n\n' + fence.replace('single', mode)).replace(/\n/g, '\r\n') + '  ')).toBe(body);
     expect(parsed?.choices.mode).toBe(mode);
   }
 });
@@ -41,7 +41,13 @@ it('accepts only one closed, trailing, top-level question fence and bounded plai
     '````md\n' + prompt, '> ' + prompt.replace(/\n/g, '\n> '), prompt.replace('- B', '- A'), prompt.replace('- B', '- [推荐] B'),
     prompt.replace('- B', '- <img>'), prompt.replace('- B', '- B | link | action'), prompt.replace('- B', '- ' + '文'.repeat(41))]) {
     expect(parseChatChoices(raw), raw).toBeUndefined();
+    expect(rozReplyBody(raw)).toBe(raw);
   }
+});
+
+it('removes choices before bounding a long quoted question', () => {
+  const body = '🌊'.repeat(1600) + 'Which?';
+  expect(rozReplyBody(body + '\n' + fence)).toBe(rozReplyBody(body));
 });
 
 it('bounds plain answer data and rejects duplicates, extra capabilities and control characters', () => {

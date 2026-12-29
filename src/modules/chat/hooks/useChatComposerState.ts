@@ -129,7 +129,7 @@ type CommandExecutionResult = {
 
 type SubmitOptions = {
   /** An inline host reply never consumes the user's own draft, references or files. */
-  hostReply?: { text: string; sent: boolean };
+  hostReply?: { text: string; hostReference?: ChatMessage['hostReference']; sent: boolean };
   /**
    * Send the text as a chat message even when it starts with "/" (or is
    * "help"). Set only for the re-submit of a custom command's expanded body:
@@ -1590,10 +1590,11 @@ export function useChatComposerState({
         return;
       }
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
+      const hostReference = inline?.hostReference ?? reference?.options;
       const userMessage: ChatMessage = {
         type: 'user',
         content: outgoing,
-        ...(reference?.options && { hostReference: reference.options }),
+        ...(hostReference && { hostReference }),
         images: attachmentRecords.filter(isImageAttachment),
         files: attachmentRecords.filter((attachment) => !isImageAttachment(attachment)),
         timestamp: new Date(),
@@ -1608,7 +1609,7 @@ export function useChatComposerState({
         sessionId: targetSessionId,
         ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
         content: outgoing,
-        options: { ...sendOptions, ...reference?.options, attachments: uploadedAttachments },
+        options: { ...sendOptions, ...hostReference, attachments: uploadedAttachments },
       };
       // Host validation can outlast a connection. A refused socket write must not
       // clear the draft, echo it, or mark the session as processing.
@@ -1742,9 +1743,9 @@ export function useChatComposerState({
     [submitMessage],
   );
 
-  const sendHostText = useCallback(async (text: string) => {
+  const sendHostText = useCallback(async (text: string, hostReference?: ChatMessage['hostReference']) => {
     if (inputValueRef.current || attachedFiles.length || referenceRef.current || editingAnchorId) return 'draft' as const;
-    const hostReply = { text, sent: false };
+    const hostReply = { text, hostReference, sent: false };
     await handleSubmit(createFakeSubmitEvent(), undefined, { hostReply, skipCommandInterception: true });
     return hostReply.sent ? 'sent' as const : 'failed' as const;
   }, [attachedFiles.length, editingAnchorId, handleSubmit]);

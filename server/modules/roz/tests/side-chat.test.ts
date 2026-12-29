@@ -124,7 +124,7 @@ test('native tail follows actual acceptance and settlement, not task activity or
   const { archivedMainTurns } = await import('../roz-events.js');
   const { rozChoiceSuffix } = await import('../../../../shared/roz.js');
   const thread = create().id;
-  const { run, session } = await turn(thread);
+  const { run, session, id } = await turn(thread);
   const page = () => archivedMainTurns(owner, session, Number.MAX_SAFE_INTEGER, 10);
   assert.equal(page().tail?.id, run.revision);
   assert.equal(page().tail?.suffix, undefined);
@@ -132,11 +132,18 @@ test('native tail follows actual acceptance and settlement, not task activity or
   settle(run, 'succeeded', 'Earlier prose\n' + question);
   assert.equal(page().tail?.suffix, rozChoiceSuffix(question));
   assert.equal(archivedMainTurns(owner, session, run.revision, 10).tail, undefined);
+  const target = { session, nativeId: 'question', body: question };
   await runRozChat(session, owner, 'B', { userId: owner, send() {} }, async writer => {
+    const { directory } = rozDb.getRozSessionForEnsure(owner, id)!;
+    const input = JSON.parse(resolveActiveRozContext(directory, session)!.context!);
+    assert.equal(input.quotedMessage.body, 'Which?');
+    assert.equal(input.quotedMessage.nativeId, target.nativeId);
+    assert.ok(input.quotedMessage.archiveId);
     assert.ok(page().tail!.id > run.revision);
     assert.equal(page().tail?.suffix, undefined);
     writer.send(createCompleteMessage({ sessionId: session, provider: 'opencode', exitCode: 0 }));
-  });
+  }, target);
+  assert.equal(page().native?.find(row => row.reply)?.reply?.body, 'Which?');
   const next = rozDb.listEligibleRuns().find(r => r.session === session)!;
   settle(next, 'succeeded', 'Done');
 });

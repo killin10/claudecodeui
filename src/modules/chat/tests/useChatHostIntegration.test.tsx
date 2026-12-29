@@ -59,10 +59,14 @@ describe('useChatHostIntegration', () => {
     const { result, rerender } = renderWithExtension({ renderAssistantBody: () => undefined }, params);
     const current = result.current.assistantReply!;
     expect(current.message).toBe(question);
+    const reference = { source: question.id };
+    expect(await current.sendText('reply', reference)).toBe('sent');
+    expect(sendHostText).toHaveBeenCalledWith('reply', reference);
+    sendHostText.mockClear();
     const optimistic = { ...question, type: 'user', id: 'local_echo' };
     rerender({ ...params, chatMessages: [question, optimistic] });
     expect(result.current.assistantReply?.busy).toBe(true);
-    expect(await current.sendText('stale')).toBe('failed');
+    expect(await current.sendText('stale', reference)).toBe('failed');
     expect(sendHostText).not.toHaveBeenCalled();
     rerender({ ...params, chatMessages: [question, optimistic, { type: 'error', timestamp: '' }] });
     expect(result.current.assistantReply?.busy).toBe(false);

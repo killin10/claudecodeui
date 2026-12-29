@@ -5,6 +5,7 @@ import type { Nodes, Root } from 'mdast';
 import { defaultUrlTransform } from 'react-markdown';
 import { twMerge } from 'tailwind-merge';
 
+import { rozReplyBody, type RozMessageReply } from '@shared/roz';
 import { CLI_DEFAULT_SENTINEL_LABELS, CLI_DEFAULT_SENTINELS, PLUGIN_TRANSLATION_KEYS } from '@/shared/constants';
 import type { ChatMessage, LLMProvider, Plugin, Project, ProjectSession, QuickSettingsTab, SlashCommand, WorkspaceFilePanel } from '@/shared/types';
 
@@ -247,6 +248,15 @@ export function isGroupedChatMessage(message: ChatMessage, previous: ChatMessage
 // ---------------------------
 
 //----------------- ROZ REPLY REFERENCES ------------
+
+/** Identify the same assistant part for manual and inline Roz replies. */
+export function createRozMessageReply(session: string, message: ChatMessage, body = message.content ?? ''): RozMessageReply {
+  return {
+    session, body: rozReplyBody(body), time: new Date(message.timestamp).getTime(),
+    ...(message.hostEvent ? { entryId: Number(message.hostEvent.id) }
+      : typeof message.id === 'string' && { nativeId: message.id }),
+  };
+}
 
 /** Match a leading task link or event anchor, including legacy assistant URLs. */
 const ROZ_REPLY_PREFIX_PATTERN = /^\[[^\n]*?\]\(\/(roz|assistant)(?:#\1-event-\d+|\/tasks\/[^)\s]+)\)\s*/;

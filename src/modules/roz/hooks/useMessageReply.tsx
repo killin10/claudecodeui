@@ -2,9 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { ReplyHeader } from '@/modules/roz/MessageReplyHeader';
 import { MessageFollowup } from '@/modules/roz/FollowupsPanel';
-import { stripRozReplyPrefix } from '@/shared/utils';
+import { createRozMessageReply, stripRozReplyPrefix } from '@/shared/utils';
 import type { ChatHostExtension, ChatMessage } from '@/shared/types';
-import { rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '@shared/roz';
+import { rozTurnKey, type RozMessageReply, type RozNativeTurn } from '@shared/roz';
 
 /** RozPage outlives the keyed chat bridges. A late queue receipt must clear only its own draft. */
 export function useReplyDrafts(scope: string) {
@@ -59,11 +59,7 @@ export function useMessageReply(
   const find = useMemo(() => nativeIndex(native), [native]);
   const reply = useCallback((message: ChatMessage) => {
     followup?.accepted();
-    select({
-      session, body: rozReplyBody(message.content!), time: new Date(message.timestamp).getTime(),
-      ...(message.hostEvent ? { entryId: Number(message.hostEvent.id) }
-        : typeof message.id === 'string' && { nativeId: message.id }),
-    });
+    select(createRozMessageReply(session, message));
   }, [session, select, followup]);
   const messageAction = useCallback((message: ChatMessage) =>
     <MessageFollowup message={message} onReply={reply} savedRef={find(message)?.id} />, [reply, find]);

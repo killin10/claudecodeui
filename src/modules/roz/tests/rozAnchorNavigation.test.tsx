@@ -141,10 +141,22 @@ async function mount(mobile = false, path = '/roz', transcript = messages) {
 
 const choiceText = (mode: string) => 'Choose now?\n\n```roz-choices\nv1 ' + mode + '\n- [推荐] Alpha | Reason\n- Beta\n```';
 const choiceTranscript = (mode: string) => messages.map((m, i) => i === 38 || i === 39
-  ? { ...m, role: 'assistant', content: choiceText(mode) } : m);
+  ? { ...m, role: 'assistant', content: i === 38 ? choiceText(mode).replace('Beta', 'Gamma') : choiceText(mode) } : m);
+
+async function checkChoiceReply(session: string) {
+  const frame = send.mock.calls.find(([m]) => m.type === 'chat.send')![0];
+  expect(frame.options.rozMessageReply).toEqual({ session, nativeId: 'm39', time: start + 39_000, body: 'Choose now?' });
+  const header = document.querySelector('.chat-message.user [data-message-reply]')!;
+  expect(header.textContent).toContain('Choose now?');
+  expect(header.textContent).not.toContain('roz-choices');
+  fireEvent.click(header.querySelector('button')!);
+  await waitFor(() => expect(centers).toEqual(['assistant:m39']));
+}
 
 it.each(['single', 'multiple'])('sends the last %s question once and only collapses on acceptance', async mode => {
   await mount(false, '/roz', choiceTranscript(mode));
+  await receive(40, 'delivery');
+  await screen.findByText('Update 40');
   const note = await screen.findByLabelText('Additional details');
   expect(screen.getAllByLabelText('Additional details')).toHaveLength(1);
   fireEvent.change(note, { target: { value: 'Context' } });
@@ -160,6 +172,7 @@ it.each(['single', 'multiple'])('sends the last %s question once and only collap
   }
   await waitFor(() => expect(send.mock.calls.filter(([m]) => m.type === 'chat.send').map(([m]) => m.content))
     .toEqual([mode === 'multiple' ? 'Alpha、Beta\nContext' : 'Alpha\nContext']));
+  await checkChoiceReply('main');
   expect(document.body.contains(note)).toBe(true);
   expect(note.closest('fieldset')?.disabled).toBe(true);
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'main', eventId: 80 } })));
@@ -214,8 +227,51 @@ it.each(['single', 'multiple'])('scopes %s choices, edits and acknowledgements t
   await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
     type: 'chat.send', sessionId: 'side', content: 'Beta\nside note',
   })));
+  await checkChoiceReply('side');
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_message_reply_accepted', ...{ sessionId: 'side', eventId: 43 } })));
   await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
+});
+
+it.each([
+  { session: 'main', legacy: false },
+  { session: 'side', legacy: false },
+  { session: 'main', legacy: true },
+])('locates the question after $session reload with new provider ids (legacy quote: $legacy)', async ({ session, legacy }) => {
+  const transcript = [...choiceTranscript('single'), { ...messages[0], id: 'm40', content: 'Alpha',
+    timestamp: new Date(start + 40_000).toISOString() }];
+  const reply = { session, nativeId: 'streamed', time: start + 39_000, body: legacy ? choiceText('single') : 'Choose now?' };
+  vi.mocked(api.roz.archive).mockImplementation(async () => Response.json({ turns: [], before: null,
+    native: [{ id: 40, role: 'user', key: rozTurnKey('Alpha'), time: start + 40_000, reply }],
+  }));
+  if (session === 'side') renderSideChat(transcript.slice(-3));
+  else await mount(false, '/roz', transcript);
+  const header = await waitFor(() => {
+    const button = document.querySelector('.chat-message.user [data-message-reply] button');
+    expect(button?.textContent).toContain('Choose now?');
+    return button!;
+  });
+  expect(header.textContent).not.toContain('roz-choices');
+  fireEvent.click(header);
+  await waitFor(() => expect(centers).toEqual(['assistant:m39']));
+});
+
+it('does not replace a manual reference when an inline choice is clicked', async () => {
+  const transcript = choiceTranscript('single');
+  transcript[38].content = 'Other question?';
+  await mount(false, '/roz', transcript);
+  const button = await screen.findByRole('button', { name: /Alpha/ });
+  fireEvent.click(screen.getAllByRole('button', { name: i18n.t('roz:messageReply') })[0]);
+  fireEvent.click(button);
+  await screen.findByText('Send or clear your current draft first.');
+  expect(send.mock.calls.some(([m]) => m.type === 'chat.send')).toBe(false);
+  const input = document.querySelector<HTMLTextAreaElement>('.chat-composer-shell textarea')!;
+  fireEvent.change(input, { target: { value: 'manual answer' } });
+  fireEvent.submit(input.closest('form')!);
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'chat.send', content: 'manual answer', options: expect.objectContaining({
+      rozMessageReply: expect.objectContaining({ nativeId: 'm38', body: 'Other question?' }),
+    }),
+  })));
 });
 
 it('preserves selection and note after a refused socket write, without a user echo', async () => {
