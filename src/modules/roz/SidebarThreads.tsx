@@ -62,7 +62,7 @@ export function SidebarThreads() {
       const chosen = current === item.id;
       return <Link key={item.id} title={item.title} ref={chosen ? selected : undefined}
         to={'/roz?thread=' + item.id} state={{ rozChat: true }} aria-current={chosen ? 'page' : undefined}
-        className={'flex min-h-8 items-center gap-1.5 rounded-lg px-2 transition-colors [@media(pointer:coarse)]:min-h-11 ' +
+        className={'relative flex min-h-8 items-center gap-1.5 rounded-lg px-2 transition-colors [@media(pointer:coarse)]:min-h-11 ' +
           (chosen ? 'font-semibold' : 'hover:bg-muted hover:text-foreground')}>
         <ThreadStatus id={item.id} />
         <GitBranch size={13} aria-hidden="true" className={chosen ? 'shrink-0' : 'shrink-0 opacity-70'} />
@@ -71,7 +71,7 @@ export function SidebarThreads() {
     })}
     {more > 0 && !hiddenSelection && <button type="button" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}
-      className="flex min-h-7 w-full items-center gap-1.5 rounded-lg pe-2 ps-[22px] hover:bg-muted hover:text-foreground [@media(pointer:coarse)]:min-h-11">
+      className="flex min-h-7 w-full items-center gap-1.5 rounded-lg px-2 hover:bg-muted hover:text-foreground [@media(pointer:coarse)]:min-h-11">
       {expanded ? <Minus size={13} /> : <Plus size={13} />}
       {expanded ? t('threadCollapse') : t('threadExpand', { count: more })}
     </button>}

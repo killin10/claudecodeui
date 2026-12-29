@@ -316,16 +316,22 @@ it('shows one sidebar pulse per topic, prioritizing waiting over unread over run
     ['Topic 1', 'unread', ['bg-teal-600', 'dark:bg-teal-400']],
     ['Topic 2', 'statusActive', ['bg-purple-500', 'dark:bg-purple-400']],
   ] as const) {
-    const row = within(screen.getByTitle(title));
-    const indicator = row.getByRole('img');
+    const row = screen.getByTitle(title);
+    expect(row.classList.contains('relative')).toBe(true);
+    const indicator = within(row).getByRole('img');
     expect(indicator.getAttribute('aria-label')).toBe(label);
     expect(indicator.title).toBe(label);
     expect(indicator.textContent).toBe('');
-    expect([...indicator.classList]).toEqual(expect.arrayContaining([
-      'h-2', 'w-2', 'rounded-full', 'motion-safe:animate-pulse', ...colors,
+    // Only the inner dot pulses. Its opaque backing keeps the focus outline from showing through.
+    expect([...indicator.classList]).toEqual(expect.arrayContaining(['absolute', 'bg-card', 'rounded-full']));
+    expect(indicator.classList.contains('motion-safe:animate-pulse')).toBe(false);
+    expect([...indicator.firstElementChild!.classList]).toEqual(expect.arrayContaining([
+      'size-2', 'rounded-full', 'motion-safe:animate-pulse', ...colors,
     ]));
   }
-  expect(within(screen.getByTitle('Topic 3')).queryByRole('img')).toBeNull();
+  const idle = screen.getByTitle('Topic 3');
+  expect(within(idle).queryByRole('img')).toBeNull();
+  expect(idle.firstElementChild?.matches('svg')).toBe(true);
 });
 
 it('shares deduplicated pages with the menu, refreshes once and retains titles offline', async () => {

@@ -120,7 +120,7 @@ function SidebarCard({ variant = 'expanded', className = '' }: RozSidebarCardPro
           aria-label={title}
           aria-description={tooltip}
           title={tooltip}
-          className={`flex w-full items-center gap-2.5 rounded-[inherit] py-2 pe-11 ps-2.5 transition-colors ${
+          className={`flex w-full items-center gap-2.5 rounded-[inherit] py-2 pe-11 ps-3 transition-colors ${
             isActive ? 'ring-1 ring-inset ring-teal-600/30 dark:ring-teal-400/30' : 'text-foreground hover:bg-card'
           }`}
         >

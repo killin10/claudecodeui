@@ -27,9 +27,12 @@ export function ThreadStatus(props: { variant?: 'sidebar'; id: string } | {
     </span>
   );
   const label = waiting || (unread ? t('unread') : running);
-  if (!label) return <span aria-hidden="true" className="size-2 shrink-0" />;
+  if (!label) return null;
   const color = waiting ? 'bg-amber-500'
     : unread ? 'bg-teal-600 dark:bg-teal-400' : 'bg-purple-500 dark:bg-purple-400';
+  // Keep the row's focus outline behind an opaque disc even at the dimmest point of the pulse.
   return <span role="img" aria-label={label} title={label}
-    className={`h-2 w-2 shrink-0 rounded-full motion-safe:animate-pulse ${color}`} />;
+    className="absolute -start-0.5 top-1/2 z-10 -translate-y-1/2 rounded-full bg-card ring-1 ring-card">
+    <span className={`block size-2 rounded-full motion-safe:animate-pulse ${color}`} />
+  </span>;
 }
