@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 
 import { managedGitEnvironment } from '@/shared/index.js';
 
-import type { RozTask, RozTaskDiff } from '../../../shared/roz.js';
+import type { RozTask, RozTaskDiff, RozWorktree } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
 import { checkWorktreePath } from './roz-paths.js';
@@ -78,6 +78,48 @@ async function untracked(repo: string, file: RozTaskDiff['files'][number], budge
 
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+async function worktreeBase(git: ReturnType<typeof reader>['git'], { baseline, baseSha }: RozWorktree, head: string) {
+  // Insertion order breaks ties: local branch, origin tracking branch, recorded start.
+  const tips = new Map<string, string | undefined>();
+  if (baseline) {
+    const local = 'refs/heads/' + baseline;
+    const remote = 'refs/remotes/origin/' + baseline;
+    const refs = await git('for-each-ref', '--format=%(refname) %(objectname)', local, remote);
+    const rows = refs.split('\n').map(row => row.split(' '));
+    const localSha = rows.find(([name]) => name === local)?.[1];
+    const remoteSha = rows.find(([name]) => name === remote)?.[1];
+    if (localSha) tips.set(localSha, baseline);
+    if (remoteSha && remoteSha !== localSha && (await git('remote')).split('\n').includes('origin')) {
+      tips.set(remoteSha, 'origin/' + baseline);
+    }
+  }
+  if (baseSha && !tips.has(baseSha)) tips.set(baseSha, undefined);
+
+  const bases = new Map<string, string | undefined>();
+  for (const [tip, label] of tips) {
+    const base = tip === head ? head : (await git('merge-base', tip, head).catch(error => {
+      // Unrelated histories or a missing object can be skipped, but not a timeout.
+      if (error.code === 1 || error.code === 128) return '';
+      throw error;
+    })).trim();
+    if (base === head) return { base, baseline: label };
+    if (base && !bases.has(base)) bases.set(base, label);
+  }
+  if (!bases.size) return;
+  // Drop ancestors in one pass. Only incomparable merge bases need a history count.
+  let candidates = [...bases.keys()];
+  if (candidates.length > 1) {
+    const independent = (await git('merge-base', '--independent', ...candidates)).trim().split('\n');
+    candidates = candidates.filter(base => independent.includes(base));
+  }
+  let best = candidates[0];
+  if (candidates.length > 1) {
+    const counts = await Promise.all(candidates.map(async base => Number(await git('rev-list', '--count', `${base}..${head}`))));
+    best = candidates[counts.indexOf(Math.min(...counts))];
+  }
+  return { base: best, baseline: bases.get(best) };
+}
+
 /** Worker and MCP sample only HEAD, outside SQLite transactions. Missing Git must not fail a turn. */
 export async function readTaskHead(task: RozTask) {
   const w = task.worktree;
@@ -141,9 +183,9 @@ export async function readTaskDiff(task: RozTask, scope?: 'last_commit'): Promis
       result.head = head || undefined;
       if (w) {
         if (!head) return result;
-        const ref = w.baseline && (await git('show-ref', '--verify', '--hash', 'refs/heads/' + w.baseline).catch(() => '')).trim();
-        if (!ref) result.baseline = undefined;
-        result.base = (await git('merge-base', ref || w.baseSha!, head)).trim();
+        const selected = await worktreeBase(git, w, head);
+        if (!selected) return result;
+        Object.assign(result, selected);
       } else if (base && tip !== base && await resolves(base) && (!tip || await resolves(tip))) {
         result.base = base;
         if (tip && (task.status === 'completed' || head !== tip)) {

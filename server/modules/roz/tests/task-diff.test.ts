@@ -123,6 +123,64 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     git(cwd, 'commit', '-qm', name);
     return git(cwd, 'rev-parse', 'HEAD');
   };
+  await t.test('worktree diff uses the closest common ancestor, not the first available ref', async sub => {
+    const root = mkdtempSync(join(home, 'baselines-'));
+    const id = randomUUID();
+    const checkout = join(home, 'roz-worktrees', id);
+    git(root, 'init', '-q', '-b', 'master');
+    const old = commit(root, 'old');
+    git(root, 'switch', '-qc', 'develop');
+    const fork = commit(root, 'upstream');
+    git(root, 'remote', 'add', 'origin', root);
+    git(root, 'update-ref', 'refs/remotes/origin/master', fork);
+    git(root, 'update-ref', 'refs/remotes/origin/develop', old);
+    git(root, 'worktree', 'add', '-q', '-b', 'task', checkout, 'origin/master');
+    const tip = commit(checkout, 'change');
+    const info = { ...binding, repoRoot: root, commonDir: join(root, '.git'), worktreePath: checkout, baseSha: fork };
+    insert.run(id, root, JSON.stringify(info));
+    const compare = async (baseline: string, base = fork) => {
+      db.prepare('UPDATE roz_tasks SET worktree=? WHERE id=?').run(JSON.stringify({ ...info, baseline, baseSha: base }), id);
+      const diff = await read(id);
+      assert.equal(diff.status, 'ok');
+      return [diff.base, diff.baseline, diff.files.map(file => file.path)];
+    };
+    await sub.test('excludes upstream history when local master lags origin/master', async () => {
+      assert.deepEqual(await compare('master'), [fork, 'origin/master', ['change']]);
+    });
+    await sub.test('prefers local develop when ahead of origin/develop or tied with it', async () => {
+      assert.deepEqual(await compare('develop'), [fork, 'develop', ['change']]);
+      git(root, 'update-ref', 'refs/remotes/origin/develop', fork);
+      assert.deepEqual(await compare('develop'), [fork, 'develop', ['change']]);
+    });
+    await sub.test('does not label the recorded start with a missing or stale branch', async () => {
+      assert.deepEqual(await compare('missing'), [fork, undefined, ['change']]);
+      git(root, 'branch', 'stale', old);
+      git(root, 'update-ref', 'refs/remotes/origin/stale', old);
+      assert.deepEqual(await compare('stale'), [fork, undefined, ['change']]);
+    });
+    await sub.test('ignores unrelated local history and allows a merged task to have an empty diff', async () => {
+      const orphan = git(root, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated');
+      git(root, 'branch', 'other', orphan);
+      const merged = git(root, 'commit-tree', `${tip}^{tree}`, '-p', fork, '-p', tip, '-m', 'merged');
+      git(root, 'update-ref', 'refs/remotes/origin/other', merged);
+      assert.deepEqual(await compare('other'), [tip, 'origin/other', []]);
+    });
+    await sub.test('compares independent merge parents by commit count, then label priority', async () => {
+      git(root, 'switch', '-qc', 'side', old);
+      const side = commit(root, 'side-one');
+      const longer = commit(root, 'side-two');
+      git(checkout, 'merge', '-q', '--no-edit', 'side');
+      git(root, 'update-ref', 'refs/remotes/origin/develop', longer);
+      assert.deepEqual(await compare('develop', old), [longer, 'origin/develop', ['change', 'upstream']]);
+      git(root, 'update-ref', 'refs/remotes/origin/develop', side);
+      assert.deepEqual(await compare('develop', old), [fork, 'develop', ['change', 'side-one', 'side-two']]);
+    });
+    await sub.test('ignores leftover tracking refs without an origin remote', async () => {
+      git(root, 'config', '--remove-section', 'remote.origin');
+      git(root, 'update-ref', 'refs/remotes/origin/master', 'task');
+      assert.deepEqual(await compare('master'), [fork, undefined, ['change', 'side-one', 'side-two']]);
+    });
+  });
   const start = commit(history, 'initial');
   insert.run('old', history, null);
   const last = '?scope=last_commit';
