@@ -93,11 +93,12 @@ Resolve relative dates in dated evidence against its source date, not today (YYY
 1. Remove duplicate rules and preferences from memory.md and writable topics only where readonlyInstructions or profile.md already covers them explicitly.
 2. Keep memory.md a concise cross-project index with core facts (target <=120 lines, hard limit 200). Move evolving project or workflow details to memory/<topic>.md (slug [a-z0-9][a-z0-9_-]{0,63}), leaving a single-line pointer. Do not fragment 1-3 scattered lines into new topics.
 3. Check completedTasks, mainDiscussions, sideChats and digests for explicit fixes or replacements. Revise or remove resolved workarounds, todos and pitfalls instead of just appending. With no new evidence, only tidy existing material; never infer resolution from silence.
-4. Make small, necessary changes only. Preserve unrelated text and language exactly. Retain at least 65% of profile and of the combined index and writable topics (raw and trimmed); also respect this floor per file unless moving content into topics. In summary, briefly state what was added, moved to topics and cleaned up. If nothing warrants change, return {"noChanges":true}.
+4. Make small, necessary changes only. Preserve unrelated text and language exactly. Retain at least 65% of profile and of the combined index and writable topics (raw and trimmed); also respect this floor per file unless moving content into topics. If nothing warrants change, return {"noChanges":true}.
 Use concise single-line YAML frontmatter (---, title, description, ---) for new topics. Preserve existing roz_path, roz_mode and all other frontmatter lines except title and description verbatim. Never add rules to any topic or delete a topic with protected fields. Set other topics to null only when all their content is obsolete or merged.
 Never modify instructions.md or topics marked readonly. Limits: <=12 total topics; per run <=4 topic changes (<=2 new, <=1 deleted).
-Return strict JSON only: {"noChanges":true} or {"summary":"brief change summary in the user's language","profile":"full revised Markdown","memory":"full revised Markdown","topics":{"<topic>":"full revised Markdown or null"}}.
-Omit unchanged fields and unchanged topics. Max 8192 UTF-8 bytes for profile, 16384 for memory and each topic, 500 for summary.\n`;
+Return strict JSON only: {"noChanges":true} or {"summary":{"profile.md":"Added: … · Modified: … · Deleted: none","memory.md":"…","memory/<topic>.md":"…"},"profile":"full revised Markdown","memory":"full revised Markdown","topics":{"<topic>":"full revised Markdown or null"}}.
+In summary, give exactly one short line per changed file, keyed by its exact relative path. In the user's language, label Added / Modified / Deleted (新增 / 修改 / 删除). Name concrete facts or rules added, moved or cleaned up, not vague claims like "cleaned up" or "optimized". State every substantive deletion explicitly or say "Deleted: none". Distinguish moves (name destination), deduplication and rewording from loss of information. Never infer deletion from line counts.
+Omit unchanged files everywhere. Max 8192 UTF-8 bytes for profile, 16384 for memory and each topic, 500 per file summary.\n`;
 
 class Rejected extends Error {}
 
@@ -143,7 +144,11 @@ function proposal(raw: string, input: Input, readonly: Set<string>) {
   if (value.noChanges === true && keys.length === 1) return null;
   if (keys.some(k => !['profile','memory','topics','summary'].includes(k)) || keys.length < 2)
     throw new Rejected('Invalid draft fields.');
-  const summary = markdown(value.summary, 500).trim();
+  const summaries = value.summary;
+  const legacySummary = typeof summaries === 'string' ? markdown(summaries, 500).trim() : null;
+  if (!legacySummary && (!summaries || typeof summaries !== 'object' || Array.isArray(summaries))) {
+    throw new Rejected('Missing file summaries.');
+  }
   const edits: Edits = [];
   let memory = input.memory.content;
   for (const field of ['profile','memory'] as const) {
@@ -202,6 +207,14 @@ function proposal(raw: string, input: Input, readonly: Set<string>) {
       if (content !== before) protect([before], [content]);
     }
   }
+  // Accept older drafts, but never let a file map label an edit that was not applied.
+  if (legacySummary) return { summary:legacySummary, edits };
+  if (Object.keys(summaries).length !== edits.length) throw new Rejected('Unexpected file summaries.');
+  const summary = edits.map(edit => {
+    const file = edit.topic ? 'memory/' + edit.topic + '.md' : edit.field + '.md';
+    edit.summary = markdown(summaries[file], 500).trim().replace(/[\r\n]+/g, ' ');
+    return file + ' · ' + edit.summary;
+  }).join('\n');
   return { summary, edits };
 }
 
@@ -213,11 +226,18 @@ function localDate(ms: number) {
 async function run(owner: number, draft = generateDigestDraft, signal?: AbortSignal, automatic = false) {
   const start = Date.now();
   const { raw, state } = readState(owner);
-  const next: State = { ...state, lastOutcome:'failed', lastSummary:'', lastError:null, reason:null, lastDiff:'' };
+  // Keep the review and the undo target together across skipped/unchanged runs.
+  const next: State = { ...state, lastOutcome:'failed', lastError:null, reason:null };
+  if (!state.lastSnapshotIds.length || !state.lastChangeAt) {
+    next.lastSummary = '';
+    next.lastDiff = '';
+    delete next.lastChangeAt;
+  }
   let publishing = false;
   function save() {
     publishing = true;
     next.lastRunAt = Date.now();
+    if (next.lastOutcome === 'updated') next.lastChangeAt = next.lastRunAt;
     // Daily scheduling counts skips, but the weekly cleanup interval must survive them.
     if (next.lastOutcome !== 'skipped') next.lastNonSkippedAt = next.lastRunAt;
     rozContext.consolidation(owner, JSON.stringify(next), raw);
@@ -301,7 +321,7 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
           changed = snapshots.map(s => s.file).join(', ');
           next.lastOutcome = 'updated';
           next.lastSummary = result.summary;
-          next.lastDiff = redactSessionText(snapshots.map(s => s.file + '\n' + s.diff).join('\n'));
+          next.lastDiff = snapshots.map(s => s.diff).join('');
           next.lastSnapshotIds = snapshots.map(s => s.id);
           next.versions = Object.fromEntries(snapshots.map(s => [s.file,s.version]));
           advance();
@@ -325,8 +345,8 @@ async function run(owner: number, draft = generateDigestDraft, signal?: AbortSig
   }
   if (!publishing) save();
   if (next.lastOutcome === 'updated') {
-    const excerpt = next.lastDiff.length > 420 ? next.lastDiff.slice(0,420) + '…' : next.lastDiff;
-    recordContextNotice(owner, changed + ' · ' + next.lastSummary + '\n' + excerpt);
+    // The durable card stays accurate after another run, an undo or snapshot rotation.
+    recordContextNotice(owner, next.lastSummary + '\n' + next.lastDiff, next.lastChangeAt);
   }
 }
 
@@ -344,7 +364,8 @@ export const rozConsolidation = {
       lastTaskUpdatedAt: _taskAt, taskCursorId: _taskId, lastMainUpdatedAt: _mainAt, mainCursorId: _mainId,
       lastSideArchivedAt: _sideAt, sideCursorId: _sideId,
       ...status } = state;
-    return { ...status, running: queued || running.has(owner), canUndo: canUndo(owner,state), nextRunAt: nextRun(owner,state,new Date()) };
+    return { ...status, lastDiff: redactSessionText(status.lastDiff ?? ''), lastSummary: redactSessionText(status.lastSummary ?? ''),
+      running: queued || running.has(owner), canUndo: canUndo(owner,state), nextRunAt: nextRun(owner,state,new Date()) };
   },
   undo(owner: number) {
     const { raw, state } = readState(owner);

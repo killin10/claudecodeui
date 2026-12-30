@@ -762,6 +762,7 @@ export const api = {
     consolidate: () => post('/api/roz/consolidation/run', {}),
     undoConsolidation: () => post('/api/roz/consolidation/undo', {}),
     contextHistory: () => get('/api/roz/context/history'),
+    contextHistoryDiff: (id: string) => get('/api/roz/context/history/' + encodeURIComponent(id) + '/diff'),
     restoreContext: (id: string) => post('/api/roz/context/history/' + encodeURIComponent(id) + '/restore', {}),
     digestStatus: (options: ApiRequestOptions = {}) => get('/api/roz/digests/status',options),
     digestBackfill: (retryFailed: boolean) => post('/api/roz/digests/backfill',{retryFailed}),

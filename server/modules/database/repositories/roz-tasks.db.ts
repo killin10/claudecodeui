@@ -1097,10 +1097,10 @@ export const rozTasksDb = {
   },
 
   // Owner-scoped incoming event, deliberately not a task, run or provider message.
-  insertContextNotice(owner: number, body: string) {
+  insertContextNotice(owner: number, body: string, time = Date.now()) {
     return Number(getConnection().prepare(
       `INSERT INTO roz_timeline_entries(owner,entry_kind,role,body,event_time) VALUES(?,'task_event','system',?,?)`,
-    ).run(owner, body, Date.now()).lastInsertRowid);
+    ).run(owner, body, time).lastInsertRowid);
   },
 
   insertTaskEventMessage(

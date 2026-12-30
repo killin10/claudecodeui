@@ -43,7 +43,7 @@ const rozApi = vi.hoisted(() => ({
   settings: vi.fn(),
   digestStatus: vi.fn(),
   consolidationStatus: vi.fn(), consolidate: vi.fn(), undoConsolidation: vi.fn(),
-  contextHistory: vi.fn(), restoreContext: vi.fn(),
+  contextHistory: vi.fn(), contextHistoryDiff: vi.fn(), restoreContext: vi.fn(),
   digestBackfill: vi.fn(), digestItems: vi.fn(), digestExclude: vi.fn(), digestRerun: vi.fn(),
   saveSettings: vi.fn(),
   memoryTopic: vi.fn(), saveMemoryTopic: vi.fn(), deleteMemoryTopic: vi.fn(),
@@ -1670,6 +1670,7 @@ describe('roz UI', () => {
     assert.equal(view.getByText('- 新规则').closest('[data-quote-body]'), quote);
     assert.equal(view.getByText('- 新规则').closest('[data-quote-prefix], [data-quote-ignore]'), null);
     assert.ok(view.getByText('consolidationTitle').closest('[data-quote-ignore="true"]'));
+    expect(view.getByText('consolidationReview').getAttribute('href')).toBe('/roz/settings?consolidation=' + notice.id);
     assert.ok(view.getByText('consolidationReview').closest('[data-quote-ignore="true"]'));
 
     for (const next of ['小维', '']) {
@@ -3283,6 +3284,33 @@ describe('roz UI', () => {
     expect(rozApi.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ paused: true }));
   });
 
+  it('keeps a linked consolidation separate from a newer run and loads history only on request', async () => {
+    const patch = 'diff --git a/profile.md b/profile.md\n--- a/profile.md\n+++ b/profile.md\n@@ -1 +1 @@\n-old\n+linked\n';
+    rozApi.settings.mockImplementation(async () => Response.json({provider:'pi',model:'fixture',profile:'',memory:'',instructions:''}));
+    rozApi.consolidationStatus.mockImplementation(async () => Response.json({lastOutcome:'updated', lastSummary:'latest', lastDiff:patch.replace('linked','latest'), canUndo:true}));
+    rozApi.events.mockImplementation(async () => Response.json([{id:12, kind:'system', time:1, body:'earlier\n'+patch}]));
+    rozApi.contextHistory.mockImplementation(async () => Response.json([{id:'snap',timestamp:1,file:'profile.md',summary:'saved'}]));
+    rozApi.contextHistoryDiff.mockImplementation(async () => Response.json({target:'next',diff:patch.replace('linked','history')}));
+    const view = renderSettings('?consolidation=12');
+    await view.findByText('earlier');
+    expect(rozApi.events).toHaveBeenCalledWith(11,expect.objectContaining({through:12}));
+    expect(view.getByText('latest')).toBeTruthy();
+    expect(view.container.querySelector('pre')?.textContent).toContain('+linked');
+    fireEvent.click(view.getByText(/^consolidationHistory/));
+    expect(rozApi.contextHistoryDiff).not.toHaveBeenCalled();
+    const item = view.getByText(/· saved/).closest('li')!;
+    fireEvent.click(within(item).getByText('consolidationDiff'));
+    await within(item).findByText('snapshotToNext');
+    expect(rozApi.contextHistoryDiff).toHaveBeenCalledWith('snap');
+    expect(item.querySelector('pre')?.textContent).toContain('+history');
+    fireEvent.click(within(item).getByText('consolidationDiff'));
+    rozApi.contextHistoryDiff.mockImplementationOnce(async () => Response.json({target:null,diff:''}));
+    fireEvent.click(within(item).getByText('consolidationDiff'));
+    await within(item).findByText('diffUnavailable');
+    expect(item.querySelector('pre')).toBeNull();
+    expect(rozApi.restoreContext).not.toHaveBeenCalled();
+  });
+
   it('refreshes editors, topic summaries and diff after consolidation and undoes them together', async () => {
     const topics = [{topic:'build',filename:'build.md',summary:'Build · Local conventions'}];
     let settings = { provider:'pi', model:'fixture', auxiliary:{provider:'pi',model:'light',effort:''}, digest:{enabled:false, idleMinutes:30, backfillDays:7, maxPerHour:20},
@@ -3322,7 +3350,8 @@ describe('roz UI', () => {
     expect(view.getByDisplayValue('after')).toBeTruthy();
     expect(view.getByText(/00:05:00 · consolidation_updated/)).toBeTruthy();
     expect(view.getByText(/14:35:00 · snapshot/)).toBeTruthy();
-    fireEvent.click(view.getByText('consolidationDiff'));
+    fireEvent.click(view.getByText('consolidationDiff',{selector:'summary'}));
+    expect(view.getByText('legacyDiffPreview')).toBeTruthy();
     const preview = view.getByText('new fact').closest('details');
     expect(preview?.querySelector('code')?.textContent).toBe('memory/build.md');
     expect(preview?.textContent).toContain('memory/build.md\n@@ 1 @@\n+new fact');

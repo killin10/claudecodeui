@@ -135,6 +135,8 @@ export type RozConsolidationStatus = {
   lastRunAt: number | null;
   lastOutcome: 'updated' | 'unchanged' | 'skipped' | 'rejected' | 'conflict' | 'failed' | null;
   reason: 'no_new_digests' | null;
+  /** Time of the reviewed write, retained across later runs which made no changes. */
+  lastChangeAt?: number;
   lastSummary: string;
   lastDiff: string;
   lastError: string | null;
@@ -143,6 +145,9 @@ export type RozConsolidationStatus = {
   canUndo: boolean;
   nextRunAt: number | null;
 };
+
+/** A pre-write snapshot compared to the next snapshot of that file or its current contents. */
+export type RozSnapshotDiff = { target: 'next' | 'current' | null; diff: string };
 
 /** Metadata only; snapshot contents stay on disk. */
 export type RozContextSnapshot = { id: string; timestamp: number; file: string; summary: string };

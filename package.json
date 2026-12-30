@@ -211,6 +211,7 @@
     "cors": "^2.8.5",
     "cron-parser": "5.4.0",
     "cross-spawn": "^7.0.3",
+    "diff": "^10.0.1",
     "dompurify": "^3.4.7",
     "express": "^4.18.2",
     "fuse.js": "^7.0.0",

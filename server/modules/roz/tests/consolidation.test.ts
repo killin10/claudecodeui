@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+
+import { applyPatch, parsePatch } from 'diff';
 
 import { sessionControlService } from '@/modules/session-control/index.js';
 import { closeConnection, getConnection, initializeDatabase } from '@/modules/database/index.js';
@@ -15,12 +16,9 @@ import { rozContext } from '../roz-context-store.js';
 import { mainPresence, taskContext, taskEvents } from '../roz-events.js';
 import { rozService } from '../roz.service.js';
 
-let root: string;
 test.beforeEach(async () => {
   closeConnection();
-  root = fs.mkdtempSync(path.join(tmpdir(),'roz-consolidation-'));
-  process.env.DATABASE_PATH = path.join(root,'auth.db');
-  fs.writeFileSync(process.env.DATABASE_PATH,'');
+  process.env.DATABASE_PATH = ':memory:';
   await initializeDatabase();
   getConnection().exec(`INSERT INTO users(id,username,password_hash) VALUES(1,'one','x');
     INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,'a','{"digest":{"enabled":true,"model":"fixture"}}');
@@ -31,7 +29,6 @@ test.beforeEach(async () => {
 test.afterEach(() => {
   closeConnection();
   delete process.env.DATABASE_PATH;
-  fs.rmSync(root,{recursive:true,force:true});
 });
 
 const edit = { profile: 'original profile plus', memory: 'original memory plus', summary: 'Stable changes' };
@@ -306,6 +303,127 @@ test('updates both files, emits one durable incoming event without a task or tur
   assert.equal(rozContext.history(1).length,6);
 });
 
+test('publishes complete per-file summaries and reversible hunks beyond both old preview limits', async () => {
+  const middle = Array.from({length: 12}, (_, i) => 'unchanged ' + i).join('\n');
+  const before = 'old'.repeat(400) + '\n' + middle + '\nlast';
+  const after = 'new'.repeat(400) + '\n' + middle + '\nfinal\n';
+  rozContext.save(1, { profile: before });
+  const summary = { 'profile.md': '修改：首尾偏好。删除：无。', 'memory.md': '新增：构建约定。删除：无。' };
+  let prompt = '';
+  await rozConsolidation.run(1, async (_, input) => {
+    prompt = input;
+    return JSON.stringify({profile:after, memory:edit.memory, summary});
+  });
+  assert.match(prompt, /substantive deletion/i);
+  const {lastSummary, lastDiff, lastSnapshotIds} = state();
+  assert.equal(lastSummary, 'profile.md · ' + summary['profile.md'] + '\nmemory.md · ' + summary['memory.md']);
+  assert.equal(taskEvents(1,0)[0].body, lastSummary + '\n' + lastDiff);
+  assert.equal(taskEvents(1,0)[0].time, state().lastChangeAt);
+  const patches = parsePatch(lastDiff);
+  assert.equal(patches.length, 2);
+  assert.equal(patches[0].hunks.length, 2);
+  assert.equal(applyPatch(before, patches[0]), after);
+  assert.equal(applyPatch('original memory', patches[1]), edit.memory);
+  assert.equal(rozContext.history(1).find(item => item.id === lastSnapshotIds[0])?.summary, summary['profile.md']);
+});
+
+test('a skip keeps the same review available while undo still targets the previous write', async () => {
+  await run(edit);
+  const previous = state();
+  await run(edit);
+  assert.equal(state().lastOutcome,'skipped');
+  assert.equal(state().canUndo,true);
+  assert.equal(state().lastChangeAt,previous.lastRunAt);
+  assert.equal(state().lastDiff,previous.lastDiff);
+  assert.ok(state().lastDiff.includes('+original profile plus'));
+});
+
+test('refuses missing, unrelated or unsafe file summaries without publishing partial changes', async () => {
+  for (const summary of [
+    {'profile.md':'add'},
+    {'memory.md':'add','other.md':'unrelated'},
+    {'memory.md':'add','profile.md':'password=unsafe'},
+  ]) {
+    await run({...edit,summary});
+    assert.equal(state().lastOutcome,'rejected');
+    assert.equal(rozContext.settings(1).profile,'original profile');
+    assert.deepEqual(taskEvents(1,0),[]);
+  }
+});
+
+test('full multi-topic diffs outgrow 64 KiB without breaking persistence or undo', async () => {
+  const topics: Record<string,string> = {};
+  for (const name of ['a','b','c','d']) {
+    topic(name, 'x'.repeat(16000));
+    topics[name] = 'y'.repeat(16000);
+  }
+  await run({summary:'replace', topics});
+  assert.equal(state().lastOutcome, 'updated');
+  assert.ok(state().lastDiff.length > 120000);
+  assert.equal(parsePatch(taskEvents(1,0)[0].body.split('\n').slice(1).join('\n')).length, 4);
+  rozConsolidation.undo(1);
+  assert.equal(rozContext.read(1,'d').content, 'x'.repeat(16000));
+});
+
+test('history follows only the next snapshot of the same file, then current; missing snapshots are unavailable', () => {
+  topic('note','first');
+  const [created] = rozContext.history(1);
+  rozContext.save(1, {profile:'interleaved'});
+  topic('note','second');
+  const [updated] = rozContext.history(1);
+  topic('note',null);
+  const [deleted] = rozContext.history(1);
+  const first = rozContext.historyDiff(1,created.id);
+  assert.equal(first.target,'next');
+  assert.match(first.diff,/--- \/dev\/null\n\+\+\+ b\/memory\/note.md/);
+  assert.equal(applyPatch('',first.diff),'first');
+  assert.equal(applyPatch('first',rozContext.historyDiff(1,updated.id).diff),'second');
+  assert.equal(rozContext.historyDiff(1,deleted.id).target,'current');
+  assert.equal(applyPatch('second',rozContext.historyDiff(1,deleted.id).diff),'');
+  assert.throws(() => rozContext.historyDiff(1,'../profile.md'));
+  assert.equal(rozContext.historyDiff(2,created.id).target,null);
+  assert.equal(rozContext.history(1)[0].id,deleted.id);
+  for (let i=0;i<20;i++) topic('rotate',String(i));
+  assert.equal(rozContext.historyDiff(1,created.id).target,null);
+});
+
+test('unrestorable intermediate snapshots fall back to an explicitly labeled current comparison', () => {
+  topic('work','first');
+  const [first] = rozContext.history(1);
+  rozContext.save(1,{instructions:'read-only rules'});
+  topic('work','second');
+  const result = rozContext.historyDiff(1,first.id);
+  assert.equal(result.target,'current');
+  assert.equal(applyPatch('',result.diff),'second');
+  assert.doesNotMatch(result.diff,/read-only rules/);
+});
+
+test('a wholesale rewrite with thousands of lines still includes the final addition and EOF marker', () => {
+  const before = 'a\n'.repeat(2400) + 'old';
+  const after = 'b\n'.repeat(2600) + 'new';
+  topic('large',before);
+  topic('large',after);
+  const [item] = rozContext.history(1);
+  const {diff} = rozContext.historyDiff(1,item.id);
+  assert.equal(applyPatch(before,diff),after);
+  assert.match(diff,/\+new\n\\ No newline at end of file\n$/);
+});
+
+test('history redacts before generating hunks and never follows unsafe files', () => {
+  const root = rozContext.settings(1).workspacePath;
+  const file = path.join(root,'profile.md');
+  fs.writeFileSync(file,'old?key=private-value');
+  rozContext.save(1,{profile:'after'});
+  const [item] = rozContext.history(1);
+  fs.writeFileSync(file,'new?key=other-value');
+  const {diff} = rozContext.historyDiff(1,item.id);
+  assert.doesNotMatch(diff,/private-value|other-value/);
+  assert.match(diff,/\[REDACTED\]/);
+  fs.unlinkSync(file);
+  fs.symlinkSync(path.join(root,'instructions.md'),file);
+  assert.equal(rozContext.historyDiff(1,item.id).target,null);
+});
+
 test('rejects entire unsafe proposals, even if only the second file fails; conflicts never clobber a manual edit', async () => {
   for (const extra of [{instructions:'x'}, {readonlyInstructions:'x'}, {memory:''}, {memory:'123456789'}, {memory:'password = abcdefgh'},
     {memory:'sk-123456789'}, {memory:'x'.repeat(16385)}, {memory:'line\n'.repeat(201)}, {noChanges:true}]) {
@@ -372,7 +490,7 @@ test('splits the index, edits and removes topics, then undoes all six files with
   assert.equal(state().lastOutcome, 'updated');
   assert.equal(state().lastSnapshotIds.length, 6);
   assert.equal(state().canUndo, true);
-  assert.match(state().lastDiff, /memory\/build.md\n@@[\s\S]*\+title: Workspace/);
+  assert.match(state().lastDiff, /\+\+\+ b\/memory\/build.md\n@@[\s\S]*\+title: Workspace/);
   assert.equal(rozContext.settings(1).memoryTopics[0].summary, 'Workspace · Build conventions');
   assert.equal(rozContext.read(1,'work').content, 'existing revised');
   assert.throws(() => rozContext.read(1,'old'));

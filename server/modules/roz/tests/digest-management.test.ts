@@ -9,7 +9,7 @@ import { sessionControlService } from '@/modules/session-control/index.js';
 
 import { rozDigestWorker } from '../roz-digest-worker.js';
 import { resetDigestRuntimeState, rozDigestService } from '../roz-digest.service.js';
-import type { RozDigestItem } from '../../../../shared/roz.js';
+import type { RozDigestItem, RozSnapshotDiff } from '../../../../shared/roz.js';
 
 async function setup() {
   resetDigestRuntimeState();
@@ -52,6 +52,15 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   assert.equal((await call('../consolidation/status')).status,200);
   assert.equal((await call('../consolidation/run','POST',{} ,'2')).status,400);
   assert.equal((await call('../context/history')).status,200);
+  assert.equal((await call('../context/history/invalid/diff')).status,400);
+  const { rozContext } = await import('../roz-context-store.js');
+  rozContext.save(1,{profile:'new profile'});
+  const [snapshot] = rozContext.history(1);
+  const diffUrl = '../context/history/' + snapshot.id + '/diff';
+  assert.equal((await call(diffUrl,'GET',undefined,'')).status,401);
+  const getDiff = async (owner:string) => (await call(diffUrl,'GET',undefined,owner)).json() as Promise<RozSnapshotDiff>;
+  assert.match((await getDiff('1')).diff,/\+new profile/);
+  assert.equal((await getDiff('2')).target,null);
   assert.equal((await call('../context/history/invalid/restore','POST',{})).status,400);
   for (const id of ['managed','foreign','shell']) {
     assert.equal((await call(`sessions/${id}`)).status,404);

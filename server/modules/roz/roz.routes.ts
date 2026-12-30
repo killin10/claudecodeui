@@ -119,6 +119,7 @@ export function rozRouter() {
   }));
   router.post('/consolidation/undo', (req,res) => res.json(rozConsolidation.undo(owner(req))));
   router.get('/context/history', (req,res) => res.json(rozContext.history(owner(req))));
+  router.get('/context/history/:id/diff', (req,res) => res.json(rozContext.historyDiff(owner(req), req.params.id)));
   router.post('/context/history/:id/restore', (req,res) => res.json(rozContext.restore(owner(req), req.params.id)));
   router.get('/digests/status', (req,res)=>res.json(rozDigestService.status(owner(req))));
   router.get('/digests/items', (req,res) => {

@@ -206,7 +206,9 @@ function RozChatHostBridge({
         <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-foreground">
           <strong data-quote-ignore="true">{t('consolidationTitle')}</strong>
           <div data-quote-body dir="auto"><MemoryDiff text={event.body} /></div>
-          <NavLink data-quote-ignore="true" className="inline-block text-primary underline" to="/roz/settings">{t('consolidationReview')}</NavLink>
+          {!event.body.includes('\ndiff --git ') &&
+            <p data-quote-ignore="true" className="text-xs text-muted-foreground">{t('legacyDiffPreview')}</p>}
+          <NavLink data-quote-ignore="true" className="inline-block text-primary underline" to={'/roz/settings?consolidation=' + event.id}>{t('consolidationReview')}</NavLink>
         </div>
       );
       const actionable = event.nextSteps?.length && latestByTask.get(event.task) === event.id &&

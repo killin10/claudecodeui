@@ -1,9 +1,23 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { MemoryDiff } from '@/modules/roz/MemoryDiff';
 
 describe('Roz memory diff', () => {
+  it('collapses unified patches by file, counts real changes and expands all plain text', async () => {
+    const patch = (file: string) => 'diff --git a/'+file+' b/'+file+'\n--- a/'+file+'\n+++ b/'+file+
+      '\n@@ -1,2 +1,2 @@\n-'+'x'.repeat(1600)+'\n+<img src="x">\n context\n@@ -20 +20 @@\n--- old\n+++ new\n';
+    const view = render(<MemoryDiff text={'profile.md · 修改偏好\nmemory.md · 新增规则\n'+patch('profile.md')+patch('memory.md')} />);
+    expect(view.container.querySelectorAll('details')).toHaveLength(2);
+    expect(view.getAllByText('+2')).toHaveLength(2);
+    expect(view.getAllByText('-2')).toHaveLength(2);
+    expect(view.container.querySelector('pre')).toBeNull();
+    fireEvent.click(view.getByText('memory.md'));
+    const body = (await view.findByText('memory.md')).closest('details');
+    await waitFor(() => expect(body?.querySelector('pre')?.textContent).toBe(patch('memory.md')));
+    expect(view.container.querySelector('img')).toBeNull();
+  });
+
   it('separates Markdown bullets from the change markers without inserting text into a quote', () => {
     const text = 'memory.md · 更新规则\n第二行\nmemory.md\n@@ 12 @@\n-- 旧规则\n+- 外发前确认…';
     const view = render(<MemoryDiff text={text} />);

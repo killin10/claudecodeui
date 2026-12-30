@@ -3,11 +3,13 @@ import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { formatPatch, structuredPatch } from 'diff';
+
 import { getConnection, getDatabasePath, rozDb, rozWorktreeRoot } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
 import { AppError, canonicalFuturePath, redactSessionText, type RozWorkspaceRow } from '@/shared/index.js';
 
-import { memoryRule, summarizeMemoryTopic, type RozContextSnapshot, type RozSessionRole } from '../../../shared/roz.js';
+import { memoryRule, summarizeMemoryTopic, type RozContextSnapshot, type RozSnapshotDiff, type RozSessionRole } from '../../../shared/roz.js';
 
 import { RozError } from './roz-i18n.js';
 import type { RozRunInput } from './roz.service.js';
@@ -254,9 +256,9 @@ function snapshot(root: string, file: string, content: string | null, summary: s
   return id;
 }
 
-function loadSnapshot(dir: string, id: string): RozContextSnapshot & { content: string | null } {
+function loadSnapshot(dir: string, id: string, repairMode = true): RozContextSnapshot & { content: string | null } {
   if (!snapshotName.test(id)) reject('Invalid snapshot id.');
-  const raw = read(path.join(dir, id), 128 * 1024);
+  const raw = read(path.join(dir, id), 128 * 1024, repairMode);
   if (!raw) reject('Missing snapshot.');
   let parsed;
   try { parsed = JSON.parse(raw); } catch { reject('Invalid snapshot.'); }
@@ -269,17 +271,26 @@ function loadSnapshot(dir: string, id: string): RozContextSnapshot & { content: 
   return { id, file, timestamp, summary: redactSessionText(summary), content };
 }
 
-function diff(before: string, after: string) {
+function diff(file: string, before: string | null, after: string | null) {
   if (before === after) return '';
-  const a = before.split('\n'), b = after.split('\n');
-  let start = 0, end = 0;
-  while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
-  while (end < Math.min(a.length, b.length) - start && a.at(-1 - end) === b.at(-1 - end)) end++;
-  const excerpt = (lines: string[], sign: string) => {
-    const part = lines.slice(start, lines.length - end).map(line => sign + line).join('\n');
-    return part.length > 500 ? part.slice(0, 500) + '…' : part;
-  };
-  return [`@@ ${start + 1} @@`, excerpt(a, '-'), excerpt(b, '+')].filter(Boolean).join('\n');
+  // A manual edit may remove an unsafe value written outside Roz. Never echo it.
+  try { checkCredentials(before ?? ''); } catch { return ''; }
+  // Redact whole documents first: change markers or omitted context can break multi-line matches.
+  const a = redactSessionText(before ?? ''), b = redactSessionText(after ?? '');
+  const from = before === null ? '/dev/null' : 'a/' + file;
+  const to = after === null ? '/dev/null' : 'b/' + file;
+  let patch = structuredPatch(from, to, a, b, undefined, undefined, {context:3, maxEditLength:1024});
+  if (!patch) {
+    // Bound Myers' worst case on the server thread. A full replacement is still lossless.
+    const removed = structuredPatch(from,to,a,'').hunks[0];
+    const added = structuredPatch(from,to,'',b).hunks[0];
+    patch = { oldFileName:from, newFileName:to, oldHeader:undefined, newHeader:undefined, hunks:[{
+      oldStart:1, newStart:1, oldLines:removed?.oldLines ?? 0, newLines:added?.newLines ?? 0,
+      lines:[...(removed?.lines ?? []), ...(added?.lines ?? [])],
+    }] };
+  }
+  return formatPatch({ ...patch, isGit:true, isCreate:before === null, isDelete:after === null,
+    ...(before === null && {newMode:'100600'}), ...(after === null && {oldMode:'100600'}) });
 }
 
 function writeChange(file: string, before: string | null, after: string | null) {
@@ -299,10 +310,10 @@ function commitChanges(root: string, changes: Change[], publish?: (results: Publ
   const edits = changes.filter(c => c.before !== c.after);
   const ids = edits.map(c => snapshot(root, c.file,
     c.before === null && path.dirname(c.file) === root ? '' : c.before, c.summary));
-  const results = edits.map(({file,before,after}, i) => ({
-    id: ids[i], file: path.relative(root,file), diff: diff(before ?? '', after ?? ''),
-    version: after === null ? null : hash(after),
-  }));
+  const results = edits.map(({file,before,after}, i) => {
+    const name = path.relative(root,file);
+    return { id:ids[i], file:name, diff:diff(name,before,after), version:after === null ? null : hash(after) };
+  });
   const published: Change[] = [];
   try {
     for (const edit of edits) {
@@ -358,6 +369,18 @@ function restoreChanges(root: string, ids: string[], versions?: Record<string, s
   });
   if (new Set(changes.map(c => c.file)).size !== changes.length) reject('Duplicate restore target.');
   return changes;
+}
+
+// Read-only projections must not initialize a workspace, migrate legacy files or repair modes.
+function existingMeta(owner: number) {
+  const row = rozDb.getWorkspace(owner);
+  const db = getConnection();
+  if (!row || (!row.directory && db.memory && !temporary.has(db))) return null;
+  const meta = path.join(row.directory || defaultRoot(row), META);
+  checkPath(meta);
+  if (!stat(meta)) return null;
+  if (read(path.join(meta, 'identity'), 16384, false) !== row.identity) reject('Workspace identity mismatch.');
+  return meta;
 }
 
 function contextChanged(owner: number) {
@@ -441,25 +464,19 @@ export const rozContext = {
     };
   },
   applyConsolidation(owner: number, summary: string, edits: {
-    field: 'profile' | 'memory'; topic?: string; content: string | null; version: string | null;
+    field: 'profile' | 'memory'; topic?: string; content: string | null; version: string | null; summary?: string;
   }[], publish: (results: Published[]) => void) {
     const root = workspace(owner, true, 'consolidation');
     const changes = edits.map(edit => prepare(root, edit.field, {
-      ...edit, summary, mode: edit.content === null ? 'delete' : 'replace',
+      ...edit, summary: edit.summary ?? summary, mode: edit.content === null ? 'delete' : 'replace',
     }));
     if (commitChanges(root, changes, publish).length) contextChanged(owner);
   },
   mainDigests(owner: number, next?: string, previous?: string | null) {
     const limit = 1024 * 1024;
     if (next === undefined) {
-      // Pure projection: no lazy profile creation, context migration or chmod.
-      const row = rozDb.getWorkspace(owner);
-      const db = getConnection();
-      if (!row || (!row.directory && db.memory && !temporary.has(db))) return null;
-      const meta = path.join(row.directory || defaultRoot(row), META);
-      checkPath(meta);
-      if (!stat(meta)) return null;
-      if (read(path.join(meta, 'identity'), 16384, false) !== row.identity) reject('Workspace identity mismatch.');
+      const meta = existingMeta(owner);
+      if (!meta) return null;
       return read(path.join(meta, 'main-digests.json'), limit, false);
     }
     const file = path.join(workspace(owner, true, 'consolidation'), META, 'main-digests.json');
@@ -469,9 +486,11 @@ export const rozContext = {
   },
   consolidation(owner: number, next?: string, previous?: string | null) {
     const file = path.join(workspace(owner, next !== undefined, 'consolidation'), META, 'consolidation.json');
-    if (next === undefined) return read(file, 65536);
-    if (Buffer.byteLength(next) > 65536) reject('Consolidation state too large.');
-    atomic(file, next, previous, 65536);
+    // Six before/after pairs plus patch markers and JSON escaping can exceed the old 64 KiB preview cap.
+    const limit = 2 * 1024 * 1024;
+    if (next === undefined) return read(file, limit);
+    if (Buffer.byteLength(next) > limit) reject('Consolidation state too large.');
+    atomic(file, next, previous, limit);
     return next;
   },
   history(owner: number): RozContextSnapshot[] {
@@ -482,6 +501,33 @@ export const rozContext = {
         return [{ id, file, timestamp, summary }];
       } catch { return []; } // Corrupt, linked or read-only targets are not restorable.
     }).slice(0,20);
+  },
+  historyDiff(owner: number, id: string): RozSnapshotDiff {
+    if (!snapshotName.test(id)) reject('Invalid snapshot id.');
+    const unavailable = { target:null, diff:'' };
+    try {
+      const meta = existingMeta(owner);
+      if (!meta) return unavailable;
+      const dir = path.join(meta, 'history');
+      checkPath(dir);
+      const { file, content } = loadSnapshot(dir, id, false);
+      // Snapshots hold the pre-write version. Sequence IDs (not timestamps) order same-ms writes.
+      // If an entry is unreadable (including instructions), don't guess adjacency: label the
+      // comparison against the current file instead.
+      for (const name of fs.readdirSync(dir).filter(n => snapshotName.test(n) && n > id).sort()) {
+        let next;
+        try { next = loadSnapshot(dir, name, false); } catch { break; }
+        if (next.file === file) return { target:'next', diff:diff(file, content, next.content) };
+      }
+      const target = path.join(path.dirname(meta),file);
+      checkPath(path.dirname(target));
+      const current = read(target, file === 'profile.md' ? 8192 : 16384, false);
+      if (current === null && !file.startsWith('memory/')) return unavailable;
+      if (current) checkCredentials(current);
+      return { target:'current', diff:diff(file, content, current) };
+    } catch {
+      return unavailable;
+    }
   },
   canUndo(owner: number, ids: string[], versions: Record<string, string | null>) {
     if (!ids.length) return false;
@@ -508,7 +554,7 @@ export const rozContext = {
     if (results.length) contextChanged(owner);
     const after = changes[0].after;
     const long = field === 'memory' && args.topic === undefined && after && after.replace(/\n$/, '').split('\n').length > 200;
-    return { diff: results.map(r => r.diff).join('\n'),
+    return { diff: results.map(r => r.diff).join(''),
       version: after === null ? null : hash(after), snapshotIds: results.map(r => r.id),
       ...(long && { hint: 'Over 200 lines. Consider condensing or splitting into topics.' }) };
   },
