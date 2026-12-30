@@ -73,7 +73,11 @@ function previous(c: Candidate): Summary {
 }
 
 const deps = {
-  read: rozSessionReader.read,
+  // A queued candidate can be excluded while the native history reader is counting messages.
+  read: (owner: number, input: Record<string, unknown>, valid: () => boolean): Promise<{
+    total: number;
+    messages: Array<{ role?: string; kind: string; content: string }>;
+  }> => rozSessionReader.read(owner, input, true, undefined, valid),
   draft: generateDigestDraft,
   running: async (owner: number, id: string) =>
     (await sessionControlService.show(owner, id)).executionState === 'running',
@@ -146,7 +150,8 @@ async function processSlice(
     limit: 100,
     includeTools: true,
     maxCharsPerMessage: 4000,
-  });
+  }, valid);
+  if (!valid()) return;
   job.total = page.total;
   if (page.total < c.cursor) throw new Error('History shortened before the saved cursor.');
   const old = previous(c);
@@ -393,7 +398,7 @@ export const rozDigestService = {
     if (outcome==='excluded') throw new RozError('digestRestoreFirst',400);
     return outcome;
   },
-  list(owner: number, input: Record<string, unknown>, threadId?: string) {
+  list(owner: number, input: Record<string, unknown>, threadId?: string | null) {
     const config = rozService.preferences(owner).digest!;
     for (const key of ['since', 'until', 'projectPath', 'query', 'kind']) {
       if (input[key] !== undefined && (typeof input[key] !== 'string' || (input[key] as string).length > 4096))
@@ -426,7 +431,7 @@ export const rozDigestService = {
       link: (r.kind === 'chat' ? '/session/' : '/roz/tasks/') + encodeURIComponent(r.ref_id),
     }));
     const pendingHotSessions =
-      threadId || params.kind === 'task'
+      threadId !== undefined || params.kind === 'task'
         ? []
         : digestQueueDb
             .hot(owner, params, config.backfillDays)
@@ -448,7 +453,7 @@ export const rozDigestService = {
       artifacts:day.artifacts, openItems:day.openItems, lastActivityAt:day.lastActivityAt, link:day.link,
     }));
     // Search includes archive labels. Consolidation reads a separate, summary-only increment.
-    const side = params.kind==='task' || params.projectPath || params.onlyOpenItems ? [] :
+    const side = threadId === null || params.kind==='task' || params.projectPath || params.onlyOpenItems ? [] :
       rozDb.threadDigestRows(owner,threadId).flatMap(({id,digest})=>{
         const d = JSON.parse(digest) as RozThreadDigest;
         if ((params.since && !(d.archivedAt>=Date.parse(params.since))) ||

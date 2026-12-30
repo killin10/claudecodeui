@@ -38,9 +38,9 @@ export class OpenCodeProvider extends AbstractProvider {
   readonly mcp = new OpenCodeMcpProvider();
   readonly auth: IProviderAuth = new OpenCodeProviderAuth(openCodeModels);
   readonly skills: IProviderSkills = new OpenCodeSkillsProvider();
-  readonly sessions: IProviderSessions = new OpenCodeSessionsProvider((session, { isAborted }) => (
+  readonly sessions: IProviderSessions = new OpenCodeSessionsProvider((session, { isAborted, onIncomplete }) => (
     session.provider_session_id
-      ? readOpenCodeSearchMessages(session.provider_session_id, isAborted)
+      ? readOpenCodeSearchMessages(session.provider_session_id, isAborted, onIncomplete)
       : Promise.resolve([])
   ));
   readonly sessionSynchronizer: IProviderSessionSynchronizer = new OpenCodeSessionSynchronizer();

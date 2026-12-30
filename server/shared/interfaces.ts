@@ -441,7 +441,11 @@ export interface IProviderSessions {
    */
   searchMessages?(
     session: ProviderSessionRecord,
-    context: { userId?: number; isAborted: () => boolean; includeArchived?: boolean },
+    context: {
+      userId?: number; isAborted: () => boolean; includeArchived?: boolean;
+      /** Roz inspections request visible text only and report otherwise silently skipped records. */
+      onIncomplete?: () => void;
+    },
   ): AsyncIterable<ProviderSearchableMessage> | Promise<ProviderSearchableMessage[]>;
 
   /** Optional cleanup hook invoked after a session's context is cleared. */

@@ -342,16 +342,16 @@ export const rozTasksDb = {
       );
   },
 
-  listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number, threadId?: string,
+  listTasks(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number, threadId?: string | null,
     view: 'display' | 'history' = 'display'): RozTask[] {
     // The UI shows pending deletions, but history must omit them before pagination.
     const visible = view === 'history' ? 't.deletion=0' : 't.deletion<>2';
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL}, ${LIST_OUTPUTS}
-          ${taskSearch('t.title', threadId ? visible + ' AND t.origin_thread_id=?' : visible)}`,
+          ${taskSearch('t.title', threadId !== undefined ? visible + ' AND t.origin_thread_id IS ?' : visible)}`,
       )
-      .all(owner, ...(threadId ? [threadId] : []), query, status, status, since, until, limit, offset) as TaskDisplayRow[];
+      .all(owner, ...(threadId !== undefined ? [threadId] : []), query, status, status, since, until, limit, offset) as TaskDisplayRow[];
     const now = Date.now();
     const tasks = rows.map(row => withDisplayStatus(row, now));
     attachDependencies(owner, tasks);

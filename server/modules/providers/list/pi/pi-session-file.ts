@@ -49,13 +49,13 @@ export type PiTokenUsageSnapshot = {
 };
 
 /** Parses a Pi v3 JSONL session file into its header, tree entries, and active leaf id, skipping malformed trailing lines. Used by `list/pi/*`. */
-export async function parsePiSessionFile(filePath: string): Promise<ParsedPiSessionFile> {
+export async function parsePiSessionFile(filePath: string, onIncomplete?: () => void): Promise<ParsedPiSessionFile> {
   const content = await readFile(filePath, 'utf8');
-  return parsePiSessionContent(content);
+  return parsePiSessionContent(content, onIncomplete);
 }
 
 /** Parses Pi v3 JSONL text into header, entries, and active leaf id. Used by `list/pi/*`. */
-export function parsePiSessionContent(content: string): ParsedPiSessionFile {
+export function parsePiSessionContent(content: string, onIncomplete?: () => void): ParsedPiSessionFile {
   const lines = content.split('\n').filter((line) => line.trim().length > 0);
   if (lines.length === 0) {
     throw new Error('Pi session file is empty.');
@@ -74,6 +74,7 @@ export function parsePiSessionContent(content: string): ParsedPiSessionFile {
         leafId = entry.id;
       }
     } catch {
+      onIncomplete?.();
       // Ignore a partially flushed trailing line while an external Pi process is mid-write.
     }
   }

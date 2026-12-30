@@ -73,7 +73,14 @@ type SearchableSessionRow = SessionRepositoryRow & {
   jsonl_path: string;
 };
 
+type Inspection = {
+  titles: ReadonlyMap<string, string>;
+  redact: (source: string) => string;
+  issue: (sessionId: string, reason: string) => void;
+};
+
 type SearchRuntime = {
+  inspection?: Inspection;
   userId?: number;
   matchesQuery: (text: string) => boolean;
   buildSnippet: (text: string) => { snippet: string; highlights: SearchSnippetHighlight[] };
@@ -189,6 +196,7 @@ function findSessionTitleResults(
   sessions: SessionRepositoryRow[],
   query: string,
   limit: number,
+  includeArchived = false,
 ): SessionTitleSearchResult[] {
   const normalizedQuery = query.toLocaleLowerCase().replace(/\s+/g, ' ');
   const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
@@ -214,7 +222,7 @@ function findSessionTitleResults(
       }
 
       const project = projectCache.get(projectKey) ?? null;
-      if (project?.isArchived) {
+      if (!includeArchived && project?.isArchived) {
         return [];
       }
 
@@ -536,13 +544,14 @@ function extractCodexText(content: unknown): string {
     .join(' ');
 }
 
-function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSessionRow[] {
+function normalizeSearchableSessions(rows: SessionRepositoryRow[], inspection?: Inspection): SearchableSessionRow[] {
   const normalizedRows: SearchableSessionRow[] = [];
   const projectArchiveStateByPath = new Map<string, boolean>();
 
   for (const row of rows) {
     const providerSessions = resolveSearchableSessionsAdapter(row.provider);
     if (!providerSessions) {
+      inspection?.issue(row.session_id, 'unsupported_provider');
       continue;
     }
     const provider = row.provider as SearchableProvider;
@@ -551,6 +560,7 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
     const transcript = provider === 'codex' && rawJsonlPath ? resolveCodexRollout(rawJsonlPath) : rawJsonlPath;
     const absoluteJsonlPath = transcript ? path.resolve(transcript) : '';
     if (providerSessions.searchUsesTranscriptFile !== false && (!absoluteJsonlPath || !fsSync.existsSync(absoluteJsonlPath))) {
+      inspection?.issue(row.session_id, 'missing_transcript');
       continue;
     }
 
@@ -564,7 +574,7 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
      * does not re-query the same project row for every session in that folder.
      */
     const normalizedProjectPath = typeof row.project_path === 'string' ? row.project_path.trim() : '';
-    if (normalizedProjectPath) {
+    if (!inspection && normalizedProjectPath) {
       if (!projectArchiveStateByPath.has(normalizedProjectPath)) {
         const projectRow = projectsDb.getProjectPath(normalizedProjectPath);
         projectArchiveStateByPath.set(normalizedProjectPath, Boolean(projectRow?.isArchived));
@@ -916,6 +926,7 @@ async function parseClaudeSessionMatches(
         try {
           entry = JSON.parse(line) as AnyRecord;
         } catch {
+          for (const row of targetSessions) runtime.inspection?.issue(row.session_id, 'invalid_record');
           continue;
         }
 
@@ -948,7 +959,7 @@ async function parseClaudeSessionMatches(
         }
 
         const searchableMessage = extractClaudeSearchableMessage(entry);
-        if (!searchableMessage) {
+        if (!searchableMessage || (runtime.inspection && entry.isCompactSummary)) {
           continue;
         }
 
@@ -985,10 +996,18 @@ async function parseClaudeSessionMatches(
         });
       }
     } catch {
+      for (const row of targetSessions) runtime.inspection?.issue(row.session_id, 'read_failed');
       runtime.claudeFileResultsCache.set(fileKey, new Map());
       return null;
     }
 
+    if (runtime.inspection) {
+      for (const [providerId, id] of providerToInternalId) {
+        const state = sessionStateById.get(providerId);
+        if (!state?.fallbackUserText && !state?.fallbackAssistantText)
+          runtime.inspection.issue(id, 'no_searchable_messages');
+      }
+    }
     const fileResults = new Map<string, SessionConversationResult>();
     for (const [sessionId, state] of sessionStateById.entries()) {
       if (state.matches.length === 0) {
@@ -1047,9 +1066,11 @@ async function parseCodexSessionMatches(
       try {
         entry = JSON.parse(line) as AnyRecord;
       } catch {
+        runtime.inspection?.issue(session.session_id, 'invalid_record');
         continue;
       }
 
+      if (runtime.inspection && (entry.payload?.type === 'agent_reasoning' || entry.payload?.type === 'reasoning')) continue;
       let text: string | null = null;
       let role: 'user' | 'assistant' | null = null;
 
@@ -1120,12 +1141,14 @@ async function parseCodexSessionMatches(
       });
     }
   } catch {
+    runtime.inspection?.issue(session.session_id, 'read_failed');
     // A damaged frame can fail after emitting rows; don't spend the global
     // match budget on discarded results.
     runtime.totalMatches -= matches.length;
     return null;
   }
 
+  if (!seenMessageFingerprints.size) runtime.inspection?.issue(session.session_id, 'no_searchable_messages');
   if (matches.length === 0) {
     return null;
   }
@@ -1152,12 +1175,15 @@ async function parseProviderSearchMessages(
   const usesTranscriptFile = providerSessions.searchUsesTranscriptFile !== false;
 
   try {
+    let seen = false;
     const messages = await providerSessions.searchMessages(session, {
+      ...(runtime.inspection && { onIncomplete: () => runtime.inspection?.issue(session.session_id, 'invalid_record') }),
       userId: runtime.userId,
       includeArchived: session.isArchived === 1,
       isAborted: runtime.isAborted,
     });
     for await (const message of messages) {
+      seen = true;
       if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) break;
       if (message.role === 'user') {
         latestUserMessageText = message.text;
@@ -1172,8 +1198,10 @@ async function parseProviderSearchMessages(
       });
       if (matches.length >= MAX_MATCHES_PER_SESSION) break;
     }
+    if (!seen) runtime.inspection?.issue(session.session_id, 'no_searchable_messages');
   } catch {
-    return null;
+    runtime.inspection?.issue(session.session_id, 'read_failed');
+    if (!runtime.inspection) return null;
   }
 
   return matches.length ? {
@@ -1216,7 +1244,7 @@ export async function searchConversations(
   signal: AbortSignal | null = null,
   onTitleResults: ((results: SessionTitleSearchResult[]) => void) | null = null,
   userId?: number,
-  inspection?: { titles: ReadonlyMap<string, string>; redact: (source: string) => string },
+  inspection?: Inspection,
 ): Promise<{
   results: ProjectConversationResult[];
   titleResults: SessionTitleSearchResult[];
@@ -1241,10 +1269,10 @@ export async function searchConversations(
   if (inspection) {
     for (const row of candidates) row.custom_name = inspection.titles.get(row.session_id) ?? null;
   }
-  const titleResults = findSessionTitleResults(candidates, safeQuery, safeLimit);
+  const titleResults = findSessionTitleResults(candidates, safeQuery, safeLimit, !!inspection);
   onTitleResults?.(titleResults);
 
-  const searchableSessions = normalizeSearchableSessions(candidates);
+  const searchableSessions = normalizeSearchableSessions(candidates, inspection);
   if (searchableSessions.length === 0) {
     return { results: [], titleResults, totalMatches: 0, query: safeQuery };
   }
@@ -1278,7 +1306,8 @@ export async function searchConversations(
     pathSessions.push(session);
   }
 
-  const matchedFileKeys = await findMatchedFileKeys(
+  // Bounded Roz pages must detect malformed records and search decoded text, not only raw JSON bytes.
+  const matchedFileKeys = inspection ? sessionsByPathKey.keys() : await findMatchedFileKeys(
     searchablePathEntries,
     safeQuery,
     words,
@@ -1307,7 +1336,8 @@ export async function searchConversations(
   const matcher = createWordMatcher(safeQuery, words);
   const runtime: SearchRuntime = {
     userId,
-    ...matcher,
+    inspection,
+    matchesQuery: text => matcher.matchesQuery(inspection ? inspection.redact(text) : text),
     buildSnippet: text => matcher.buildSnippet(inspection ? inspection.redact(text) : text),
     limit: safeLimit,
     totalMatches: 0,
@@ -1344,7 +1374,14 @@ export async function searchConversations(
         continue;
       }
 
-      const sessionResult = await parseSessionMatches(session, runtime);
+      let sessionResult;
+      try {
+        sessionResult = await parseSessionMatches(session, runtime);
+      } catch (error) {
+        if (!inspection) throw error;
+        inspection.issue(session.session_id, 'read_failed');
+        continue;
+      }
       if (sessionResult) {
         projectResult.sessions.push(sessionResult);
       }

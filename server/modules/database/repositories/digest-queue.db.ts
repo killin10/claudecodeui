@@ -5,10 +5,21 @@ import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 import { sessionExtensionsDb } from './session-extensions.db.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-// This projection must never include task events, task streams or native provider history.
-const mainSource = `FROM roz_timeline_entries WHERE owner=? AND stream_task_id IS NULL AND thread_id IS NULL
-  AND entry_kind='message' AND role IN ('user','assistant')`;
 const mainTime = "coalesce(nullif(event_time,0),round(unixepoch(created_at,'subsec')*1000))";
+const mainDate = `date(${mainTime}/1000.0,'unixepoch')`;
+// Daily rollups lack per-message attribution. Exclude the whole affected UTC day, including any
+// prior draft, if either the accepted request or its reply belongs to an excluded Main generation.
+const excludedMainDays = `WITH hidden AS MATERIALIZED (
+    SELECT r.id,r.revision FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
+      ${digestRuleJoins('b.owner')} JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner
+    WHERE b.owner=@owner AND b.task_id IS NULL AND b.thread_id IS NULL AND r.kind='main'
+      AND ${digestReason} IS NOT NULL)
+  SELECT DISTINCT ${mainDate} FROM roz_timeline_entries
+    WHERE owner=@owner AND thread_id IS NULL AND stream_task_id IS NULL AND entry_kind='message'
+      AND (id IN (SELECT revision FROM hidden) OR run_id IN (SELECT id FROM hidden))`;
+// This projection must never include task events, task streams or native provider history.
+const mainSource = `FROM roz_timeline_entries WHERE owner=@owner AND stream_task_id IS NULL AND thread_id IS NULL
+  AND entry_kind='message' AND role IN ('user','assistant') AND ${mainDate} NOT IN (${excludedMainDays})`;
 const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHERE a.session_id=s.session_id)
   AND (NULLIF(s.provider_session_id,'') IS NOT NULL OR NULLIF(s.jsonl_path,'') IS NOT NULL
     OR EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.session_id)
@@ -59,16 +70,23 @@ type Digest = {
 
 /** Persistence for serial digest sweeps. Conditional writes never revive removed, rebound or excluded sessions. */
 export const digestQueueDb = {
+  excludedMainDays(owner: number) {
+    return new Set(getConnection().prepare(excludedMainDays).pluck().all({owner}) as string[]);
+  },
+  isExcludedMainEntry(owner: number, id: number) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_timeline_entries
+      WHERE id=@id AND owner=@owner AND ${mainDate} IN (${excludedMainDays})`).get({owner,id}));
+  },
   mainIdle(owner: number, after: number, idleMinutes: number) {
-    const latest = getConnection().prepare(`SELECT ${mainTime} AS time ${mainSource} AND id>?
-      AND NOT EXISTS (SELECT 1 FROM roz_runs WHERE owner=? AND task_id IS NULL AND state='active')
-      ORDER BY id DESC LIMIT 1`).get(owner,after,owner) as { time:number|null } | undefined;
+    const latest = getConnection().prepare(`SELECT ${mainTime} AS time ${mainSource} AND id>@after
+      AND NOT EXISTS (SELECT 1 FROM roz_runs WHERE owner=@owner AND task_id IS NULL AND state='active')
+      ORDER BY id DESC LIMIT 1`).get({owner,after}) as { time:number|null } | undefined;
     return latest?.time != null && latest.time <= Date.now() - idleMinutes * 60000;
   },
   mainMessages(owner: number, after: number) {
     // One lookahead entry distinguishes a finished date from an unfinished slice.
     return getConnection().prepare(`SELECT id,role,body,${mainTime} AS time ${mainSource}
-      AND id>? ORDER BY id LIMIT 101`).all(owner,after) as
+      AND id>@after ORDER BY id LIMIT 101`).all({owner,after}) as
       {id:number; role:'user'|'assistant'; body:string; time:number}[];
   },
   owners() {

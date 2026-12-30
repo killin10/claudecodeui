@@ -140,6 +140,9 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
 
 const taskSummary = "COALESCE(NULLIF(t.digest,''),t.summary)";
 const taskWhere = `WHERE t.owner=? AND NOT t.deletion
+    AND NOT EXISTS (SELECT 1 FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
+      ${digestRuleJoins('b.owner')}
+      WHERE b.owner=t.owner AND b.task_id=t.id AND ${digestReason} IS NOT NULL)
     AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
     AND (
       NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
@@ -182,9 +185,6 @@ function taskBranch(searching: boolean, onlyOpenItems?: boolean) {
         AND trim(q.prompt,char(9,10,13,32))<>''
       ORDER BY q.rowid DESC LIMIT 1)
     ${taskWhere} ${onlyOpenItems ? 'AND i.id IS NOT NULL' : ''}
-    AND NOT EXISTS (SELECT 1 FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
-      ${digestRuleJoins('b.owner')}
-      WHERE b.owner=t.owner AND b.task_id=t.id AND ${digestReason} IS NOT NULL)
     AND (t.status NOT IN ('stopped','canceled','cancelled') OR trim(t.summary||t.digest,char(9,10,13,32))<>''
       OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
       OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
@@ -227,14 +227,14 @@ export const sessionDigestsDb = {
       AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
     `).all(owner,since,afterId) as { id:string; updated:number; title:string; cwd:string; summary:string }[];
   },
-  search(owner: number, input: Search, threadId?: string) {
+  search(owner: number, input: Search, threadId?: string | null) {
     const terms = input.query?.trim().split(/\s+/).filter(Boolean) ?? [];
     const searching = terms.length > 0;
     const kind = input.kind || 'all';
     const branches = [];
-    if (!threadId && (kind === 'all' || kind === 'chat')) branches.push(chatBranch(owner, searching, input.onlyOpenItems));
+    if (threadId === undefined && (kind === 'all' || kind === 'chat')) branches.push(chatBranch(owner, searching, input.onlyOpenItems));
     const withTasks = kind === 'all' || kind === 'task';
-    if (withTasks) branches.push({ sql: taskBranch(searching, input.onlyOpenItems) + (threadId ? ' AND t.origin_thread_id=?' : ''), args: threadId ? [owner,threadId] : [owner] });
+    if (withTasks) branches.push({ sql: taskBranch(searching, input.onlyOpenItems) + (threadId !== undefined ? ' AND t.origin_thread_id IS ?' : ''), args: threadId !== undefined ? [owner,threadId] : [owner] });
     if (!branches.length) return [] as Activity[];
 
     const filters = searchFilters(input, terms);

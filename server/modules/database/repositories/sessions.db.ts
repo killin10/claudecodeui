@@ -36,6 +36,17 @@ type SessionRow = {
   updated_at: string;
 };
 
+// Index requests by revision and replies by run, without reading runtime prompts or streaming output.
+const settledMain = `WITH settled AS MATERIALIZED (
+    SELECT r.id,r.revision FROM roz_sessions b JOIN roz_runs r ON r.roz_session_id=b.id AND r.owner=b.owner
+    WHERE b.owner=@owner AND b.session_id=@id AND b.thread_id IS NULL AND b.task_id IS NULL
+      AND r.kind='main' AND r.state='succeeded' AND r.task_id IS NULL AND r.session_id=b.session_id)
+  SELECT m.id,m.role,m.body,m.created_at FROM roz_timeline_entries m
+  WHERE m.owner=@owner AND m.thread_id IS NULL AND m.stream_task_id IS NULL
+    AND m.subject_task_id IS NULL AND m.entry_kind='message' AND
+    ((m.role='user' AND m.id IN (SELECT revision FROM settled)) OR
+     (m.role='assistant' AND m.run_id IN (SELECT id FROM settled)))`;
+
 type RecentSessionsPage = {
   sessions: SessionRow[];
   total: number;
@@ -904,11 +915,11 @@ export const sessionsDb = {
   /** Canonical, owner-visible metadata used by the Roz session reader. Never accept native IDs here. */
   inspectionRows(owner: number, filter: {
     id?: string; ids?: string[]; since?: string; until?: string; projectPath?: string; provider?: string;
-    kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number; ownedOnly?: boolean; threadId?: string;
+    kind?: string; includeMainHistory?: boolean; includeArchived?: boolean; limit?: number; offset?: number; ownedOnly?: boolean; threadId?: string | null;
   }) {
     const visibility = ownerVisibilityFilter(owner, { alias: 's' });
-    const clauses = ['(s.user_id IS NULL OR s.user_id=?)' + visibility.clause, `${digestReason} IS NULL`];
-    const params: Array<string | number> = [owner, owner, ...visibility.params];
+    const clauses = ['(s.user_id IS NULL OR s.user_id=?)' + visibility.clause];
+    const params: Array<string | number | null> = [owner, owner, ...visibility.params];
     if (filter.ownedOnly) {
       // Interactive workspaces can be shared. Executors need an explicit owner,
       // a Roz binding, or the same single-user fallback as the digest queue.
@@ -918,19 +929,16 @@ export const sessionsDb = {
     }
     clauses.push('(a.task_id IS NULL OR (t.owner=? AND t.deletion=0))', '(a.thread_id IS NULL OR h.id IS NOT NULL)');
     params.push(owner);
-    if (!filter.includeArchived) {
-      // Thread archives are part of interactive history, not the ordinary archived-session feed.
-      clauses.push(filter.includeArchived === false || filter.ownedOnly
-        ? 's.isArchived=0' : '(s.isArchived=0 OR a.thread_id IS NOT NULL)');
+    if (filter.includeArchived === false) {
+      clauses.push('s.isArchived=0 AND COALESCE(p.isArchived,0)=0 AND h.archived_at IS NULL');
     }
-    if (filter.threadId) {
-      clauses.push('a.owner=? AND COALESCE(a.thread_id,t.origin_thread_id)=?');
-      params.push(owner,filter.threadId);
-    } else {
-      if (filter.ownedOnly) clauses.push('a.thread_id IS NULL AND t.origin_thread_id IS NULL');
-      const nonMain = 'a.id IS NULL OR a.task_id IS NOT NULL OR a.thread_id IS NOT NULL';
-      clauses.push(filter.includeMainHistory ? `(${nonMain} OR a.is_current=0)` : `(${nonMain})`);
+    if (filter.threadId !== undefined) {
+      clauses.push('a.owner=? AND COALESCE(a.thread_id,t.origin_thread_id) IS ?');
+      params.push(owner, filter.threadId);
     }
+    const main = 'a.id IS NOT NULL AND a.task_id IS NULL AND a.thread_id IS NULL';
+    if (filter.includeMainHistory === false) clauses.push(`NOT (${main})`);
+    if (filter.kind === 'roz_main') clauses.push(main);
     if (filter.kind === 'chat') clauses.push('a.id IS NULL');
     if (filter.kind === 'roz_side') clauses.push('a.thread_id IS NOT NULL');
     if (filter.kind === 'roz_task') clauses.push('a.task_id IS NOT NULL');
@@ -949,19 +957,44 @@ export const sessionsDb = {
       ORDER BY (b.task_id IS NULL AND b.is_current=1) DESC,b.is_current DESC,b.generation DESC LIMIT 1)
       LEFT JOIN roz_tasks t ON t.id=a.task_id
       LEFT JOIN roz_threads h ON h.id=a.thread_id AND h.owner=a.owner
+      LEFT JOIN projects p ON p.project_path=s.project_path
       ${digestRuleJoins('?')} WHERE ${clauses.join(' AND ')}`;
     const db = getConnection();
     const sessions = db.prepare(`SELECT s.session_id AS sessionId, a.task_id AS taskId, a.thread_id AS threadId,
       CASE WHEN a.id IS NULL THEN 'chat' WHEN a.thread_id IS NOT NULL THEN 'roz_side' WHEN a.task_id IS NULL THEN 'roz_main' ELSE 'roz_task' END AS kind,
       s.provider, COALESCE(h.title, s.custom_name, t.title, s.session_id) AS title, s.project_path AS projectPath,
       strftime('%Y-%m-%dT%H:%M:%fZ',s.created_at) AS createdAt, strftime('%Y-%m-%dT%H:%M:%fZ',s.updated_at) AS updatedAt,
-      s.isArchived, EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0) AS hasDigest ${from}
+      (s.isArchived OR COALESCE(p.isArchived,0) OR h.archived_at IS NOT NULL) AS isArchived,
+      (${main} AND a.is_current=1) AS currentMain, ${digestReason} IS NOT NULL AS digestExcluded,
+      EXISTS(SELECT 1 FROM session_digests d WHERE d.owner=? AND d.session_id=s.session_id AND d.status='ready' AND d.digest_version>0) AS hasDigest ${from}
       ORDER BY julianday(s.updated_at) DESC,s.session_id LIMIT ? OFFSET ?`).all(owner,...params, filter.limit ?? -1, filter.offset ?? 0) as Array<{
         sessionId: string; taskId: string | null; threadId: string | null; kind: 'chat'|'roz_main'|'roz_task'|'roz_side'; provider: string;
-        title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number;
+        title: string; projectPath: string | null; updatedAt: string; createdAt: string; isArchived: number; hasDigest: number; currentMain: number; digestExcluded: number;
       }>;
     const total = filter.limit === undefined ? sessions.length : (db.prepare(`SELECT count(*) AS total ${from}`).get(...params) as {total:number}).total;
     return {sessions,total};
+  },
+
+  /** Only a retained same-owner binding can distinguish deletion from an unknown ID. */
+  deletedInspectionTask(owner: number, id: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM sessions s
+      JOIN roz_sessions b ON b.session_id=s.session_id
+      JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner
+      WHERE b.owner=? AND s.session_id=? AND (s.user_id IS NULL OR s.user_id=b.owner)
+        AND t.deletion<>0`).get(owner, id));
+  },
+
+  // Stream for search, or return a tail page. Never materialize a whole Main transcript.
+  completedMainMessages(owner: number, id: string, offset = 0, limit = -1) {
+    return getConnection().prepare(`SELECT CAST(id AS TEXT) AS id, role, body AS content,
+      created_at AS timestamp, 'text' AS kind FROM (${settledMain})
+      ORDER BY CAST(id AS INTEGER) DESC LIMIT @limit OFFSET @offset`).iterate({ owner, id, limit, offset }) as Iterable<{
+        id: string; role: 'user' | 'assistant'; content: string; timestamp: string; kind: 'text';
+      }>;
+  },
+
+  completedMainCount(owner: number, id: string) {
+    return getConnection().prepare(`SELECT COUNT(*) FROM (${settledMain})`).pluck().get({ owner, id }) as number;
   },
 
   /** Provider search normally sees active rows only. Roz supplies its pre-authorized IDs, including archives. */

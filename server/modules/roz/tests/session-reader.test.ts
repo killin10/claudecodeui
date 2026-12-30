@@ -29,15 +29,15 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
       INSERT INTO roz_sessions(id,owner,generation,is_current,directory,model,session_id) VALUES
       ('a',1,2,1,'/now','m','main'),('b',1,1,0,'/past','m','past');`);
     const listed = rozSessionReader.list(1, {});
-    assert.equal(listed.total, 1);
-    assert.equal(listed.sessions[0].title, 'work [REDACTED]');
-    assert.equal(rozSessionReader.list(1, { includeMainHistory: true }).total, 2);
+    assert.equal(listed.total, 3);
+    assert.equal(listed.sessions.find(s => s.sessionId === 'visible')?.title, 'work [REDACTED]');
+    assert.equal(rozSessionReader.list(1, { includeMainHistory: false }).total, 1);
     const found = await rozSessionReader.search(1, { query: 'work' });
     assert.deepEqual(
-      found.sessions.map((s) => s.link),
-      ['/session/visible'],
+      found.sessions.map((s) => s.sessionId).sort(),
+      ['main', 'past', 'visible'],
     );
-    assert.deepEqual(rozSessionReader.list(1, { offset: 100 }), { total: 1, sessions: [] });
+    assert.deepEqual(rozSessionReader.list(1, { offset: 100 }), { total: 3, sessions: [], nextOffset: null });
     db.exec(
       "INSERT INTO sessions(session_id,provider,user_id,custom_name) VALUES('mine','antigravity',1,'mine')",
     );
@@ -70,6 +70,18 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
     });
     assert.equal(rest.messages[0].content.length, 4000);
     assert.equal(rest.nextCursor, null);
+    const long = rest.messages[0];
+    assert.equal(long.messageIndex, 2);
+    assert.equal(long.totalChars, 5000);
+    assert.equal(long.truncated, true);
+    assert.equal(long.nextCharOffset, 4000);
+    const tail = await rozSessionReader.read(1, { sessionId: 'mine', messageIndex: long.messageIndex, charOffset: long.nextCharOffset });
+    assert.equal(tail.messages[0].content, 'a'.repeat(1000));
+    assert.equal(tail.messages[0].nextCharOffset, null);
+    assert.equal(tail.messages[0].truncated, false);
+    assert.equal(tail.messages[0].messageId, long.messageId);
+    await assert.rejects(rozSessionReader.read(1, { sessionId: 'mine', charOffset: 5 }), /messageIndex/);
+    await assert.rejects(rozSessionReader.read(1, { sessionId: 'mine', messageIndex: 3 }), /index/i);
     assert.equal(
       (await rozSessionReader.read(1, { sessionId: 'mine', limit: 1 })).messages[0].content.length,
       1500,
@@ -81,7 +93,14 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
     const page = await rozSessionReader.read(1, { sessionId: 'mine', direction: 'forward', cursor: 3, limit: 2 });
     assert.deepEqual(page.messages.map(msg => msg.content), ['', '']);
     assert.equal(page.nextCursor, 5);
-    for (const sessionId of ['private', 'main', 'missing']) {
+    sessionMessagesDb.save({ ...base, id: 'tool', kind: 'tool_result', content: '🌊'.repeat(4200) + ' sk-secret tail' });
+    const tools = { sessionId: 'mine', includeTools: true, maxCharsPerMessage: 4000 };
+    const tool = (await rozSessionReader.read(1, { ...tools, limit: 1 })).messages[0];
+    const end = await rozSessionReader.read(1, { ...tools, messageIndex: tool.messageIndex, charOffset: tool.nextCharOffset });
+    assert.equal(tool.content + end.messages[0].content, '[tool_result: tool] ' + '🌊'.repeat(4200) + ' [REDACTED] tail');
+    await assert.rejects(rozSessionReader.read(1, { sessionId: 'past' }), /history source/i);
+    await assert.rejects(rozSessionReader.read(1, { sessionId: 'roz-main:2026-12-01' }), /CloudCLI session ID/i);
+    for (const sessionId of ['private', 'missing']) {
       await assert.rejects(rozSessionReader.read(1, { sessionId }), /not found/i);
     }
   } finally {
@@ -90,7 +109,7 @@ test('Roz inspection scopes searches, rejects unknown/private ids and redacts ti
   }
 });
 
-test('Side Chat inspection uses thread titles, searches archived messages and enforces exclusions on each page', async () => {
+test('Side Chat inspection uses thread titles, searches archived messages and separates digest exclusions from active reads', async () => {
   closeConnection();
   process.env.DATABASE_PATH = ':memory:';
   await initializeDatabase();
@@ -114,17 +133,19 @@ test('Side Chat inspection uses thread titles, searches archived messages and en
       sessionMessagesDb.save({ ...base, id: '2', kind: 'text', role: 'assistant', content: 'reply' });
     }
     const ids = (result: { sessions: { sessionId: string }[] }) => result.sessions.map(s => s.sessionId).sort();
-    for (const input of [{}, { kind: 'all' }, { kind: 'roz_side' }])
-      assert.deepEqual(ids(rozSessionReader.list(1, input)), ['live', 'past']);
-    assert.deepEqual(ids(rozSessionReader.list(1, { includeArchived: false })), ['live']);
+    const all = ['hidden', 'live', 'ordinary', 'past'];
+    const side = ['hidden', 'live', 'past'];
+    assert.deepEqual(ids(rozSessionReader.list(1, {})), all);
+    assert.deepEqual(ids(rozSessionReader.list(1, { kind: 'roz_side' })), side);
+    assert.deepEqual(ids(rozSessionReader.list(1, { includeArchived: false })), ['hidden', 'live']);
     assert.deepEqual(ids(rozSessionReader.list(1, { kind: 'chat', includeArchived: true })), ['ordinary']);
     assert.deepEqual(ids(rozSessionReader.list(1, {}, true, 'a')), ['live']);
-    assert.deepEqual(ids(rozSessionReader.list(1, {}, true)), []);
+    assert.deepEqual(ids(rozSessionReader.list(1, {}, true)), all);
     const titles = await rozSessionReader.search(1, { query: 'Review', kind: 'roz_side' });
-    assert.deepEqual(ids(titles), ['live', 'past']);
+    assert.deepEqual(ids(titles), side);
     assert.equal(titles.sessions.find(s => s.sessionId === 'past')?.title, 'Review [REDACTED]');
     const hits = await rozSessionReader.search(1, { query: 'needle' });
-    assert.deepEqual(ids(hits), ['live', 'past']);
+    assert.deepEqual(ids(hits), side);
     for (const hit of hits.sessions) assert.deepEqual(hit.snippets, ['needle [REDACTED]']);
     const global = await searchConversations('needle', 20, null, null, null, 1);
     assert.ok(!global.results.some(project => project.sessions.some(s => s.sessionId === 'past')));
@@ -138,18 +159,101 @@ test('Side Chat inspection uses thread titles, searches archived messages and en
     assert.equal(next.messages[0].content, 'reply');
     assert.equal(next.nextCursor, null);
     db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES ('past',1)");
-    for (const sessionId of ['hidden', 'other', 'foreign', 'past'])
+    for (const sessionId of ['hidden', 'past'])
+      assert.equal((await rozSessionReader.read(1, { ...input, sessionId, cursor: 1 })).messages[0].content, 'reply');
+    for (const sessionId of ['other', 'foreign'])
       await assert.rejects(rozSessionReader.read(1, { ...input, sessionId, cursor: 1 }), /not found/i);
-    assert.deepEqual(ids(await rozSessionReader.search(1, { query: 'needle' })), ['live']);
+    assert.deepEqual(ids(await rozSessionReader.search(1, { query: 'needle' })), side);
     db.exec(`INSERT INTO roz_profiles(owner,identity,settings) VALUES(1,'one','{"digest":{"excludedProjects":["/private"]}}');
       INSERT INTO projects(project_id,project_path) VALUES('private','/private/chat');
       UPDATE sessions SET project_path='/private/chat' WHERE session_id='live'`);
-    assert.deepEqual(ids(rozSessionReader.list(1, {})), []);
+    const excluded = () => ids({sessions: rozSessionReader.list(1, {}).sessions.filter(s => s.digestExcluded)});
+    assert.deepEqual(excluded(), side);
     db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES ('live',0)");
-    assert.deepEqual(ids(rozSessionReader.list(1, {})), ['live']);
+    assert.deepEqual(excluded(), ['hidden', 'past']);
+    db.exec("UPDATE projects SET isArchived=1 WHERE project_id='private'");
+    assert.deepEqual(ids(await rozSessionReader.search(1, { query: 'Review live' })), ['live']);
+    assert.deepEqual(ids(await rozSessionReader.search(1, { query: 'needle', includeArchived: false })), ['hidden']);
+    assert.deepEqual(ids(await rozSessionReader.search(1, { query: 'sk-sensitive' })), []);
+    const pages: string[] = [];
+    let cursor: number | null = 0;
+    do {
+      const page = await rozSessionReader.search(1, { query: 'needle', limit: 1, cursor });
+      pages.push(...ids(page));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    assert.deepEqual(pages.sort(), side);
+    const partial = await rozSessionReader.search(1, { query: 'absent' });
+    assert.equal(partial.incomplete, true);
+    assert.equal(partial.skipped, 1);
+    assert.equal(partial.issues[0].sessionId, 'ordinary');
   } finally {
     closeConnection();
     delete process.env.DATABASE_PATH;
+  }
+});
+
+test('an empty search window still advances to matches beyond the provider snippet budget', async () => {
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    db.exec("INSERT INTO users(id,username,password_hash) VALUES(1,'one','x')");
+    const insert = db.prepare("INSERT INTO sessions(session_id,provider,user_id) VALUES(?,'antigravity',1)");
+    for (let i = 0; i <= 100; i++) {
+      const sessionId = String(i).padStart(3, '0');
+      insert.run(sessionId);
+      for (const id of ['1','2']) sessionMessagesDb.save({sessionId, provider:'antigravity', kind:'text', role:'user',
+        id, timestamp:new Date().toISOString(), content:'common ' + (i === 100 ? 'unique' : 'ordinary')});
+    }
+    db.exec("UPDATE sessions SET updated_at='2026-01-01'");
+    for (const query of ['common', 'unique']) {
+      const first = await rozSessionReader.search(1, {query, limit:100});
+      assert.equal(first.sessions.length, query === 'common' ? 100 : 0);
+      assert.equal(first.nextCursor, 100);
+      assert.equal(first.incomplete, true);
+      const last = await rozSessionReader.search(1, {query, cursor:first.nextCursor});
+      assert.equal(last.sessions[0].sessionId, '100');
+      assert.equal(last.incomplete, false);
+      assert.equal(last.nextCursor, null);
+    }
+  } finally {
+    closeConnection();
+  }
+});
+
+test('archived previous Main search reports partial transcript failures and keeps successful matches', async () => {
+  closeConnection();
+  process.env.DATABASE_PATH = ':memory:';
+  const root = await mkdtemp(path.join(os.tmpdir(), 'roz-archived-'));
+  try {
+    await initializeDatabase();
+    const db = getConnection();
+    const file = path.join(root, 'old.jsonl');
+    await writeFile(file, [
+      JSON.stringify({type:'event_msg',payload:{type:'user_message',message:'previous answer'}}),
+      '{bad',
+      JSON.stringify({type:'event_msg',payload:{type:'agent_reasoning',text:'hidden reasoning'}}),
+    ].join('\n'));
+    db.exec("INSERT INTO users(id,username,password_hash) VALUES(1,'one','x')");
+    sessionsDb.createSession('old', 'codex', root, 'Earlier', undefined, undefined, file);
+    db.exec(`UPDATE projects SET isArchived=1;
+      UPDATE sessions SET isArchived=1;
+      INSERT INTO roz_sessions(id,owner,generation,is_current,directory,model,session_id)
+        VALUES('x',1,1,0,'/earlier','m','old')`);
+    const search = (query: string) => rozSessionReader.search(1, { kind:'roz_main', query });
+    const partial = await search('previous');
+    assert.equal(partial.sessions[0].sessionId,'old');
+    assert.equal(partial.incomplete,true);
+    assert.equal(partial.issues[0].reason,'invalid_record');
+    assert.equal(partial.partial, 1);
+    assert.deepEqual((await search('hidden')).sessions, []);
+    assert.equal((await rozSessionReader.read(1, {sessionId:'old'})).messages[0].content,'previous answer');
+    assert.equal((await search('Earlier')).sessions[0].sessionId,'old');
+  } finally {
+    closeConnection();
+    await rm(root, { recursive:true, force:true });
   }
 });
 

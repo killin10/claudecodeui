@@ -47,7 +47,8 @@ function project(owner: number) {
   const {days} = read(owner).state;
   if (!days.length) return [];
   const title = rozStrings(owner).digestMain;
-  return days.map(day => ({
+  const excluded = digestQueueDb.excludedMainDays(owner);
+  return days.filter(day => !excluded.has(day.date)).map(day => ({
     ...summaryOf(day), status:day.status, sourceMsgCount:day.sourceMsgCount,
     lastActivityAt:day.lastActivityAt, updatedAt:day.updatedAt, modelUsed:redactSessionText(day.modelUsed),
     sessionId:'roz-main:'+day.date, title:title+' · '+day.date, provider:'Roz', link:'/roz',
@@ -61,7 +62,12 @@ function prepare(owner: number, idle: number) {
   const after = state.lastEntryId;
   if (!digestQueueDb.mainIdle(owner,after,idle)) return;
   const rows = digestQueueDb.mainMessages(owner,after);
-  if (!rows.length || (state.fragment && rows[0].id !== state.fragment.id)) return;
+  if (!rows.length) return;
+  // A later exclusion can remove an unfinished day. Never apply its offset to a different message.
+  if (state.fragment && rows[0].id !== state.fragment.id) {
+    if (rows[0].id < state.fragment.id || !digestQueueDb.isExcludedMainEntry(owner, state.fragment.id)) return;
+    delete state.fragment;
+  }
   const date = dateOf(rows[0].time);
   const prior = state.days.find(d=>d.date===date);
   const prefix = INSTRUCTION +

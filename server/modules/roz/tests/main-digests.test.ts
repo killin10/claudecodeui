@@ -151,6 +151,30 @@ test('task fallback previews redact before clipping and do not truncate search, 
   assert.equal(list({kind:'task'})[0].summary,digest);
 });
 
+test('Main daily summaries exclude bound messages before drafting, publishing and consolidation', async () => {
+  const db = getConnection();
+  const revision = message('Decision: private policy must remain outside automatic memory.');
+  db.exec(`INSERT INTO sessions(session_id,provider,user_id) VALUES('private','pi',1);
+    INSERT INTO roz_sessions(id,owner,model,directory,session_id) VALUES('s',1,'m','d','private');
+    INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,state,model,input,session_id)
+      VALUES('r',1,'main',${revision},'s','succeeded','m','{}','private');
+    INSERT INTO session_extensions(session_id,digest_excluded) VALUES('private',1)`);
+  const exclude = (flag: number) => db.prepare('UPDATE session_extensions SET digest_excluded=?').run(flag);
+  await sweep();
+  assert.equal(prompts.length,0);
+  exclude(0);
+  await sweep(() => { exclude(1); return JSON.stringify(output); });
+  assert.equal(prompts.length,1);
+  assert.equal(fs.existsSync(file()), false);
+  exclude(0);
+  await sweep();
+  assert.equal(list({kind:'chat'}).length, 1);
+  exclude(1);
+  assert.deepEqual(list({kind:'chat'}), []);
+  await rozConsolidation.run(1, async () => assert.fail('Excluded Main discussion was drafted'));
+  assert.equal(outcome(), 'skipped');
+});
+
 test('disabled, busy and hot defer; small talk advances for free; failed drafts and new activity do not advance', async () => {
   const db = getConnection();
   const last = message('hi');

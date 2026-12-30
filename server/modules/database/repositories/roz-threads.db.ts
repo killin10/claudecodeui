@@ -5,6 +5,15 @@ import type { RozExecution, RozPresence, RozThread, RozThreadSource } from '../.
 
 import { digestReason, digestRuleJoins } from './digest-exclusion.js';
 
+// Frozen summaries lack per-source attribution. Recheck inputs for history and both consolidation passes.
+const visibleDigest = `AND id NOT IN (
+      SELECT COALESCE(b.thread_id,t.origin_thread_id) FROM roz_sessions b
+      JOIN sessions s ON s.session_id=b.session_id
+      LEFT JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner
+      ${digestRuleJoins('b.owner')}
+      WHERE b.owner=@owner AND COALESCE(b.thread_id,t.origin_thread_id) IS NOT NULL
+        AND ${digestReason} IS NOT NULL)`;
+
 const columns = `h.id,h.title,h.auto_title AS autoTitle,h.source_kind AS kind,h.source_ref AS ref,
   h.followup_id AS followupId,f.version AS followupVersion,h.version,
   h.created_at AS createdAt,h.updated_at AS updatedAt,h.archived_at AS archivedAt`;
@@ -325,25 +334,18 @@ export const rozThreadsDb = {
     return getConnection().prepare(`
       SELECT id, archived_at AS archivedAt, json_extract(digest_json,'$.title') AS title,
         json_extract(digest_json,'$.summary') AS summary
-      FROM roz_threads WHERE owner=? AND archived_at IS NOT NULL AND (archived_at,id)>(?,?)
+      FROM roz_threads WHERE owner=@owner AND archived_at IS NOT NULL AND (archived_at,id)>(@since,@afterId) ${visibleDigest}
         AND CASE WHEN json_valid(digest_json) THEN
           json_extract(digest_json,'$.status')='basic' AND json_type(digest_json,'$.title')='text'
           AND json_type(digest_json,'$.summary')='text'
           AND trim(json_extract(digest_json,'$.summary'),char(9,10,13,32)) NOT IN ('','未形成结论')
         END
       ORDER BY archived_at,id LIMIT 50
-    `).all(owner,since,afterId) as { id:string; archivedAt:number; title:string; summary:string }[];
+    `).all({owner,since,afterId}) as { id:string; archivedAt:number; title:string; summary:string }[];
   },
 
   threadDigestRows(owner: number, id?: string, view: 'history' | 'detail' = 'history') {
-    // A frozen summary has no per-source attribution. Hide it from history if an input was excluded later.
-    const visible = view === 'detail' ? '' : `AND id NOT IN (
-      SELECT COALESCE(b.thread_id,t.origin_thread_id) FROM roz_sessions b
-      JOIN sessions s ON s.session_id=b.session_id
-      LEFT JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner
-      ${digestRuleJoins('@owner')}
-      WHERE b.owner=@owner AND COALESCE(b.thread_id,t.origin_thread_id) IS NOT NULL
-        AND ${digestReason} IS NOT NULL)`;
+    const visible = view === 'detail' ? '' : visibleDigest;
     return getConnection()
       .prepare(
         `SELECT id,digest_json AS digest FROM roz_threads

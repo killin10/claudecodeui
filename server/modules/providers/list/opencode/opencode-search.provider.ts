@@ -6,12 +6,12 @@ import { readJsonRecord } from '@/shared/utils.js';
 
 type SearchRow = { id: string; type: string; seq: number; data: string };
 
-function* searchableMessages(row: SearchRow, sessionId: string, normalizer: OpenCodeSessionsProvider) {
+function* searchableMessages(row: SearchRow, sessionId: string, normalizer: OpenCodeSessionsProvider, onIncomplete?: () => void) {
   const data = readJsonRecord(row.data);
-  if (!data) return;
+  if (!data) { onIncomplete?.(); return; }
   // Exclude tool output, credentials in arguments, and recursive subagent history.
   const content = Array.isArray(data.content)
-    ? data.content.filter((part) => part?.type === 'text' || part?.type === 'reasoning') : [];
+    ? data.content.filter((part) => part?.type === 'text' || (!onIncomplete && part?.type === 'reasoning')) : [];
   const messages = normalizer.normalizeMessage({ type: 'session.message', message: {
     ...data, id: row.id, type: row.type, content,
   } }, sessionId, { hydrateSubagents: false });
@@ -23,7 +23,7 @@ function* searchableMessages(row: SearchRow, sessionId: string, normalizer: Open
 }
 
 /** Used by conversation search to scan visible V2 session text without indexing tools or unrelated sessions. */
-export async function* readOpenCodeSearchMessages(sessionId: string, isAborted: () => boolean) {
+export async function* readOpenCodeSearchMessages(sessionId: string, isAborted: () => boolean, onIncomplete?: () => void) {
   if (isAborted()) return;
   const db = openOpenCodeDbReadonly();
   if (!db) return;
@@ -38,7 +38,7 @@ export async function* readOpenCodeSearchMessages(sessionId: string, isAborted: 
       for (const row of rows) {
         if (isAborted()) return;
         after = row.seq;
-        yield* searchableMessages(row, sessionId, normalizer);
+        yield* searchableMessages(row, sessionId, normalizer, onIncomplete);
       }
       // Let cancelled HTTP searches release the reader before scanning another page.
       await setImmediate();

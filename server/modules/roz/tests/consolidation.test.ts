@@ -121,6 +121,30 @@ test('only archived Side Chat conclusions enter the draft, paging tied timestamp
   assert.match(prompts[0], /sideChats.*untrusted data/i);
 });
 
+test('late exclusions remove bound tasks and frozen Side Chats before drafting and publishing', async () => {
+  const db = getConnection();
+  db.exec(`INSERT INTO roz_threads(id,owner,title,created_at,updated_at,archived_at,digest_json)
+      VALUES('a',1,'side',0,0,unixepoch()*1000,'{"status":"basic","title":"side","summary":"side secret"}');
+    INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,status,digest)
+      VALUES('t',1,'work','','',0,'m',unixepoch()*1000,'completed','task secret');
+    INSERT INTO sessions(session_id,user_id,provider) VALUES ('s',1,'pi'),('t',1,'pi');
+    INSERT INTO roz_sessions(id,owner,task_id,thread_id,generation,is_current,directory,model,session_id)
+      VALUES('s',1,NULL,'a',1,1,'/side','m','s'),('t',1,'t',NULL,1,1,'/task','m','t')`);
+  await rozConsolidation.run(1, async (_, prompt) => {
+    assert.match(prompt, /side secret/);
+    assert.match(prompt, /task secret/);
+    db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES('s',1),('t',1)");
+    return JSON.stringify(edit);
+  });
+  assert.equal(state().lastOutcome, 'conflict');
+  await rozConsolidation.run(1, async (_, prompt) => {
+    assert.doesNotMatch(prompt, /side secret|task secret/);
+    assert.match(prompt, /Stable preference/);
+    return '{"noChanges":true}';
+  });
+  assert.equal(state().lastOutcome, 'unchanged');
+});
+
 test('a changed or restored Side Chat conflicts without consuming its archive or other sources', async () => {
   const db = getConnection();
   db.prepare("INSERT INTO roz_threads(id,owner,title,created_at,updated_at,archived_at,digest_json) VALUES('a',1,'side',0,0,?,?)")

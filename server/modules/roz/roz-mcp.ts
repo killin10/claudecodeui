@@ -65,7 +65,11 @@ function tool(
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   };
 }
-const sessionFilters = { since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_task','roz_side']}, limit: {type:'integer'} };
+const currentThreadOnly = { type: 'boolean', description: 'Restrict account-wide history to the calling Main or Side Chat and its tasks.' };
+const sessionFilters = {
+  since: text, until: text, projectPath: text, provider: text, kind: {enum:['all','chat','roz_main','roz_task','roz_side']},
+  currentThreadOnly, limit: {type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'},
+};
 const topic = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' };
 const editFields = { mode: { enum: ['replace', 'patch'] }, content: text, oldText: text, newText: text, summary: text };
 const readMemoryTool = tool('read_memory',
@@ -74,12 +78,12 @@ const readMemoryTool = tool('read_memory',
 const maxTaskPageSize = 100;
 const historyTools = [
   tool('list_activity_digests','Find summarized work, task deliveries and recent sessions awaiting a digest.',{
-    since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
+    currentThreadOnly,since:text,until:text,projectPath:text,query:text,kind:{enum:['all','chat','task']},onlyOpenItems:{type:'boolean'},limit:{type:'integer'},
   }, []),
-  tool('list_sessions', 'List visible sessions and source links. Archived Side Chats are included by default.', {...sessionFilters, offset:{type:'integer'}, includeMainHistory:{type:'boolean'}, includeArchived:{type:'boolean'}}, []),
-  tool('search_sessions', 'Find matching titles and redacted transcript snippets, including archived Side Chats.', {...sessionFilters, query:text}, ['query']),
-  tool('read_session', 'Read a bounded page of redacted history. Pass nextCursor with the same direction.', {
-    sessionId:text, cursor:{type:'integer'}, direction:{enum:['latest','forward']}, limit:{type:'integer'},
+  tool('list_sessions', 'List account sessions including archives and Main by default. Pass nextOffset as offset.', {...sessionFilters, offset:{type:'integer'}}, []),
+  tool('search_sessions', 'Search redacted titles and messages including archives and Main. Pass nextCursor as cursor even on empty pages. Check issues on each page.', {...sessionFilters, query:text, cursor:{type:'integer'}}, ['query']),
+  tool('read_session', 'Read redacted history (current Main: settled messages only). Page with nextCursor and the same direction. To continue one message, pass messageIndex and nextCharOffset as charOffset with the same includeTools.', {
+    currentThreadOnly, messageIndex:{type:'integer',minimum:0}, charOffset:{type:'integer',minimum:0}, sessionId:text, cursor:{type:'integer'}, direction:{enum:['latest','forward']}, limit:{type:'integer'},
     includeTools:{type:'boolean'}, maxCharsPerMessage:{type:'integer'},
   }, ['sessionId']),
   tool(
@@ -88,20 +92,20 @@ const historyTools = [
       + 'Pass offset: 0 or limit (default 50) on the first call for { items, nextOffset }. '
       + 'Keep the same filters and pass nextOffset as offset until it is null.',
     {
-      query: text, status: text, since: text, until: text,
+      currentThreadOnly, query: text, status: text, since: text, until: text,
       limit: { type: 'integer', minimum: 1, maximum: maxTaskPageSize },
       offset: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
     },
     [],
   ),
   tool('get_task', 'Read task progress, pending question, revision and available artifact IDs.', {
-    taskId: text,
-  }),
+    taskId: text, currentThreadOnly,
+  }, ['taskId']),
   tool(
     'read_artifact',
     'Read a specific immutable artifact or a character range.',
     {
-      taskId: text,
+      taskId: text, currentThreadOnly,
       artifactId: text,
       offset: { type: 'integer', minimum: 0 },
       length: { type: 'integer', minimum: 1 },
@@ -355,7 +359,7 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
   });
 }
 
-function readHistory(owner: number, name: string, args: Record<string, unknown>, ownedOnly: boolean, threadId?: string) {
+function readHistory(owner: number, name: string, args: Record<string, unknown>, ownedOnly: boolean, threadId?: string | null) {
   if (name === 'list_activity_digests') return rozDigestService.list(owner, args,threadId);
   if (name === 'list_sessions') return rozSessionReader.list(owner, args, ownedOnly,threadId);
   if (name === 'search_sessions') return rozSessionReader.search(owner, args, ownedOnly,threadId);
@@ -381,7 +385,7 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
   }
   const id = bounded(args.taskId, 'taskId', 80);
   const detail = rozService.detail(owner, id);
-  if (detail.task.deletion || (threadId && detail.task.originThreadId !== threadId))
+  if (detail.task.deletion || (threadId !== undefined && detail.task.originThreadId !== threadId))
     throw new Error('Task not found.');
   if (name === 'get_task')
     return {
@@ -457,9 +461,11 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
   }
   if (historyTools.some(entry => entry.name === name)) {
     if (run.task) requireTaskRead(run, 'history');
-    // Interactive history is owner-wide. A Side Chat executor still reads only its originating thread.
-    const executorThread = run.task && threadId ? threadId : undefined;
-    const result = await readHistory(owner, name, args, !!run.task, executorThread);
+    // Only the live binding can select a local scope. null means Main, undefined means account-wide.
+    if (args.currentThreadOnly !== undefined && typeof args.currentThreadOnly !== 'boolean')
+      throw new Error('Invalid currentThreadOnly.');
+    const scope = args.currentThreadOnly ? threadId ?? null : undefined;
+    const result = await readHistory(owner, name, args, !!run.task, scope);
     // I/O can outlive the original capability. Never return stale history.
     const current = refresh(run);
     if (current?.id !== run.id || current.submission !== run.submission) throw new Error('Roz turn has ended.');

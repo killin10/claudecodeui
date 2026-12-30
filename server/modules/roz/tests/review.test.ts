@@ -212,6 +212,76 @@ test('executor history is owner-only and read-only with both credentials; review
   for (const name of mainOnly) assert.match(await call(reviewer, name, {}, true), /Unknown task tool|Unavailable/);
 });
 
+test('Main and both Side Chat executors can inspect each other, but only while running', async () => {
+  db.exec(`INSERT INTO roz_threads(id,owner,title,created_at,updated_at) VALUES
+    ('a',1,'branch A',1,1),('b',1,'branch B',1,1)`);
+  const origins = [null, 'a', 'b'];
+  const chats = origins.map((origin, i) => {
+    const id = 'chat-' + i;
+    db.prepare("INSERT INTO sessions(session_id,provider,user_id) VALUES(?,'antigravity',1)").run(id);
+    db.prepare(`INSERT INTO roz_sessions(id,owner,generation,is_current,directory,model,session_id,thread_id)
+      VALUES(?,1,1,1,?,'m',?,?)`).run(id, '/test/' + id, id, origin);
+    if (origin) {
+      sessionMessagesDb.save({sessionId:id, id, timestamp:new Date().toISOString(), provider:'antigravity',
+        kind:'text', role:'user', content:'matrix ' + id});
+    } else {
+      const revision = rozDb.insertMessage(1, '', 'user', 'matrix ' + id);
+      db.prepare(`INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,state,model,input,session_id)
+        VALUES ('main-turn',1,'main',?,?,'succeeded','m','{}',?)`).run(revision, id, id);
+    }
+    return id;
+  });
+  const targets = origins.map((origin, i) => {
+    const id = 'target-' + i;
+    db.prepare(`INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,origin_thread_id,summary)
+      VALUES (?,1,?,'r','c',0,'m',1,?,'matrix')`).run(id, id, origin);
+    db.prepare("INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES(?,?,1,'file',?)").run(id, id, id);
+    db.prepare("INSERT INTO sessions(session_id,provider,user_id) VALUES(?,'antigravity',1)").run(id);
+    db.prepare(`INSERT INTO roz_sessions(id,owner,generation,is_current,directory,model,session_id,task_id)
+      VALUES(?,1,1,1,?,'m',?,?)`).run(id, '/test/' + id, id, id);
+    sessionMessagesDb.save({sessionId:id, id, timestamp:new Date().toISOString(), provider:'antigravity',
+      kind:'text', role:'user', content:'matrix ' + id});
+    return id;
+  });
+  for (const [i, origin] of origins.entries()) {
+    const caller = create();
+    db.prepare('UPDATE roz_tasks SET origin_thread_id=? WHERE id=?').run(origin, caller);
+    const run = start(caller);
+    const read = async (name: string, args: object) => JSON.parse(await call(run, name, args));
+    for (const local of [false, true]) {
+      const scope = { currentThreadOnly: local };
+      const expected = local ? [targets[i]] : targets;
+      const ids = (rows: {sessionId:string}[]) => rows.map(s => s.sessionId).sort();
+      const visible = [...(local ? [chats[i]] : chats), ...expected];
+      assert.deepEqual(ids((await read('list_sessions', { ...scope, provider:'antigravity' })).sessions), visible);
+      assert.deepEqual(ids((await read('search_sessions', { ...scope, query:'matrix' })).sessions), visible);
+      for (const sessionId of chats) {
+        const denied = !visible.includes(sessionId);
+        const page = await call(run, 'read_session', { ...scope, sessionId }, denied);
+        if (!denied) assert.equal(JSON.parse(page).messages[0].content, 'matrix ' + sessionId);
+      }
+      assert.deepEqual((await read('list_tasks', { ...scope, query:'target-' })).map((t:{id:string}) => t.id).sort(), expected);
+      assert.deepEqual((await read('list_activity_digests', { ...scope, query:'matrix' })).items
+        .map((t:{refId:string}) => t.refId).sort(), expected);
+      for (const id of targets) {
+        const denied = !expected.includes(id);
+        for (const [name, fields] of [['get_task', {taskId:id}], ['read_artifact', {taskId:id, artifactId:id}],
+          ['read_session', {sessionId:id}]] as const) {
+          const result = await call(run, name, { ...scope, ...fields }, denied);
+          if (!denied) assert.ok(result.includes(id));
+        }
+      }
+    }
+    db.exec("UPDATE roz_tasks SET deletion=1 WHERE id='target-1'");
+    assert.match(await call(run, 'read_session', {sessionId:'target-1'}, true), /delet/i);
+    db.exec("UPDATE roz_tasks SET deletion=0 WHERE id='target-1'");
+    const detached = { ...run, token: reportToken(run) };
+    sessionControlDb.transition(run.submission, ['running'], 'succeeded');
+    for (const [name, args] of Object.entries(historyCalls)) await call(detached, name, args, true);
+    settle(run, 'interrupted', '');
+  }
+});
+
 test('list_tasks pages matching owner rows in stable order without changing the legacy array', async () => {
   const run = start(create());
   const insert = db.prepare(`INSERT INTO roz_tasks(id,owner,title,status,updated,requirement,criteria,approval,model)
@@ -299,7 +369,7 @@ test('history requires a running submission and current binding even while repor
   await call({ ...run, token }, 'list_tasks');
   const read = t.mock.method(sessionsService, 'fetchHistory', async () => {
     sessionControlDb.transition(run.submission, ['running'], 'succeeded');
-    return { messages: [], total: 0 };
+    return { messages: [{id:'m',kind:'text',role:'user',content:'stale history'}], total: 1 };
   });
   await call({ ...run, token }, 'read_session', { sessionId: run.session }, true);
   assert.equal(read.mock.callCount(), 1);
@@ -1935,7 +2005,7 @@ test('Codex schema changes retire only affected native roles and preserve compat
   const flags = () => keys.map(key => rozDb.getRozSessionRuntimeAndLegacy(key)!.legacyTools);
   syncCodexToolVersions();
   assert.deepEqual(flags(), keys.map(() => 0));
-  // Exact pre-nextSteps schemas (81a4825c), including the current history tools.
+  // The expanded history arguments rotate all four history-capable bindings, never reviewers.
   for (const [role, value] of Object.entries({
     main: '076a8bdb5320c29e65015188d23915da7b4285f43c8f3e30154c166544a39c28',
     side: 'c1e01b809cfc6d184480fcce409b9fdf8a723f85970cda7a27c9019e760821f5',
@@ -1944,7 +2014,7 @@ test('Codex schema changes retire only affected native roles and preserve compat
     reviewer: '583c4d7c4234a727a150d9107ec1031985952cad08170919c16a21e076faef78',
   })) db.prepare('UPDATE app_config SET value=? WHERE key=?').run(value, 'roz.codex-tools.' + role);
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [0, 1, 0, 1, 0, 0, 0]);
+  assert.deepEqual(flags(), [1, 1, 0, 1, 1, 0, 0]);
   db.exec('UPDATE roz_sessions SET legacy_tools=0');
   syncCodexToolVersions();
   assert.deepEqual(flags(), keys.map(() => 0));

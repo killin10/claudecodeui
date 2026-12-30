@@ -107,6 +107,45 @@ test('ordinary digest control routes require owner, hide managed/foreign rows an
   assert.deepEqual(rozDigestService.status(2).recentEvents,[]);
 });
 
+test('an exclusion during the count probe blocks automatic transcript collection, not explicit reading', async t => {
+  await setup();
+  t.after(cleanup);
+  message(1);
+  getConnection().exec("UPDATE sessions SET updated_at=datetime('now','-2 hours') WHERE session_id='chat'");
+  const { sessionsService } = await import('@/modules/providers/index.js');
+  const { rozSessionReader } = await import('../roz-session-reader.service.js');
+  const { sweepDigests } = await import('../roz-digest.service.js');
+  t.mock.method(sessionControlService,'show',async () => ({executionState:'idle'}));
+  const fetch = sessionsService.fetchHistory.bind(sessionsService);
+  const probe = t.mock.method(sessionsService, 'fetchHistory', async (...args: Parameters<typeof fetch>) => {
+    const result = await fetch(...args);
+    getConnection().exec("INSERT OR REPLACE INTO session_extensions(session_id,digest_excluded) VALUES('chat',1)");
+    return result;
+  });
+  await sweepDigests(1);
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(getConnection().prepare('SELECT 1 FROM session_digests').get(), undefined);
+  await sweepDigests(1);
+  assert.equal(probe.mock.callCount(), 1);
+  const page = await rozSessionReader.read(1, { sessionId:'chat', direction:'forward' });
+  assert.equal(page.digestExcluded, true);
+  assert.equal(page.messages[0].content, 'hello');
+  probe.mock.restore();
+  getConnection().exec('DELETE FROM session_extensions');
+  let calls = 0;
+  await sweepDigests(1, 7, {
+    running: async () => false,
+    read: async () => ({ total:1, messages:[{ role:'user', kind:'text', content:'Keep this decision private even during generation.' }] }),
+    draft: async () => {
+      calls++;
+      getConnection().exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES('chat',1)");
+      return '{"summary":"private","topics":[],"decisions":[],"artifacts":[],"openItems":[]}';
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(getConnection().prepare('SELECT 1 FROM session_digests').get(), undefined);
+});
+
 test('five-slice checkpoints resume after 30 seconds, then return to periodic cadence; stop cancels the continuation', async t => {
   await setup();
   t.after(cleanup);

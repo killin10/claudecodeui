@@ -764,6 +764,22 @@ test('Main and Side Chat discover other live and archived threads only on demand
   assert.deepEqual(rozDigestService.list(owner, { query: 'Lookup closed' }).items, []);
 });
 
+test('current Main inspection is limited to settled, same-generation human and assistant messages', async () => {
+  const { rozSessionReader } = await import('../roz-session-reader.service.js');
+  const first = await turn(null, 'settled checkpoint');
+  settle(first.run, 'succeeded', 'checkpoint sk-secret');
+  await runRozChat(first.session, owner, 'pending checkpoint', { userId: owner, send() {} }, async writer => {
+    const args = { sessionId:first.session, includeTools:true };
+    const page = await rozSessionReader.read(owner, args);
+    assert.deepEqual(page.messages.map(m => m.content), ['settled checkpoint','checkpoint [REDACTED]']);
+    const search = (query:string) => rozSessionReader.search(owner, { kind:'roz_main', query });
+    assert.equal((await search('settled checkpoint')).sessions[0].sessionId, first.session);
+    assert.deepEqual((await search('pending checkpoint')).sessions, []);
+    writer.send(createCompleteMessage({ sessionId:first.session, provider:'opencode', exitCode:0 }));
+  });
+  settle(rozDb.listEligibleRuns().find(r => r.session === first.session)!, 'succeeded', 'done');
+});
+
 test('activity search does not expose excluded task sessions through delivery summaries', () => {
   db.exec(`INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary)
       VALUES ('hidden-task',1,'Hidden task','r','c',0,'m',1,'private delivery');

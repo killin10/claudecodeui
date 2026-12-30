@@ -517,12 +517,12 @@ export async function getPiSessionTokenUsage(
  */
 export async function* searchPiSessionMessages(
   session: ProviderSessionRecord,
-  context: { isAborted: () => boolean },
+  context: { isAborted: () => boolean; onIncomplete?: () => void },
 ): AsyncGenerator<ProviderSearchableMessage> {
   if (!session.jsonl_path || context.isAborted()) return;
   const seenMessageFingerprints = new Set<string>();
   try {
-    const parsed = await parsePiSessionFile(session.jsonl_path);
+    const parsed = await parsePiSessionFile(session.jsonl_path, context.onIncomplete);
     const branch = extractPiActiveBranch(parsed.entries, parsed.leafId);
 
     for (const entry of branch) {
@@ -543,13 +543,16 @@ export async function* searchPiSessionMessages(
             if (!block || typeof block !== 'object') return '';
             const rec = block as AnyRecord;
             if (rec.type === 'text' && typeof rec.text === 'string') return rec.text;
-            if (rec.type === 'thinking' && typeof rec.thinking === 'string') return rec.thinking;
+            if (!context.onIncomplete && rec.type === 'thinking' && typeof rec.thinking === 'string') return rec.thinking;
             return '';
           })
           .filter(Boolean)
           .join('\n');
       }
 
+      if (context.onIncomplete && role === 'user') {
+        text = stripSanitizedPromptWrapper(stripLegacyRozContextPrefix(text));
+      }
       if (!text.trim()) continue;
       const fingerprint = `${role}:${text.trim().toLowerCase()}`;
       if (seenMessageFingerprints.has(fingerprint)) continue;
@@ -563,6 +566,7 @@ export async function* searchPiSessionMessages(
       };
     }
   } catch {
+    context.onIncomplete?.();
     // Skip unreadable/malformed Pi transcripts without aborting global search.
   }
 }
