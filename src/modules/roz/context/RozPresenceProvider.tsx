@@ -21,6 +21,8 @@ function AccountPresence({ owner, chatOpen, bindingId, children }: PresenceProps
   const { listing, observeThreads, invalidate, applyThread, unavailable } = useOpenThreads();
   // The server includes all active Side Chats, even those outside the first switcher page.
   const [threads, setThreads] = useState<RozPresence['threads']>();
+  // Keep cross-conversation jumps current even when the target event is outside the loaded transcript.
+  const [needsInput, setNeedsInput] = useState<RozPresence['needsInput']>();
   // Cache the current binding even outside the chat, without opening/allocating a native session.
   const [sessionId, setSessionId] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -33,6 +35,7 @@ function AccountPresence({ owner, chatOpen, bindingId, children }: PresenceProps
       const snapshot = await readApiJson<RozPresence>(response);
       if (controller.signal.aborted) return;
       setSessionId(snapshot.sessionId);
+      setNeedsInput(snapshot.needsInput);
       observe(snapshot);
       if (Array.isArray(snapshot.threads)) {
         setThreads(snapshot.threads);
@@ -82,10 +85,10 @@ function AccountPresence({ owner, chatOpen, bindingId, children }: PresenceProps
   const statuses = useMemo(() => new Map(threads?.map(row => [row.threadId, row])), [threads]);
   const active = useMemo(() => ({ ...listing, load: threads ? listing.load : refresh }), [listing, threads, refresh]);
   const value = useMemo(() => ({
-    active, statuses, threadChanged,
+    active, statuses, threadChanged, needsInput,
     owner, mainSessionRunning, unread: unreadIds.size > 0, threads, unreadIds, cursors,
     acknowledge: chatOpen ? acknowledge : undefined, refreshPresence: refresh,
-  }), [active, statuses, threadChanged, owner, mainSessionRunning, unreadIds, threads, cursors, chatOpen, acknowledge, refresh]);
+  }), [active, statuses, threadChanged, needsInput, owner, mainSessionRunning, unreadIds, threads, cursors, chatOpen, acknowledge, refresh]);
   return <Presence.Provider value={value}>{children}</Presence.Provider>;
 }
 

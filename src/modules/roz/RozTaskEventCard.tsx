@@ -17,7 +17,7 @@ import {
 import { useThreads } from '@/modules/roz/context/ThreadContext';
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { TaskExecutionLabel } from '@/modules/roz/TaskExecutionLabel';
-import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget } from '@/shared/utils';
+import { applyRozReplyPrefix, copyTextToClipboard, formatDateTime24, highlightTranscriptTarget, stripRozReplyPrefix } from '@/shared/utils';
 import type { RozOutputFile, RozTaskEvent, RozTaskEventKind } from '@shared/roz';
 
 type EventVisualStyle = {
@@ -76,8 +76,11 @@ export function formatRozTaskReplyPrefix(id: number | string, title: string): st
 }
 
 /** Replaces any existing task event reply prefix at the start of composer text. Used by `RozPage`. */
-export function replaceRozTaskReplyPrefix(value: string, id: number | string, title: string): string {
-  return applyRozReplyPrefix(value, formatRozTaskReplyPrefix(id, title));
+export function replaceRozTaskReplyPrefix(value: string, id: number | string, title: string, feedback?: string): string {
+  const prefix = formatRozTaskReplyPrefix(id, title);
+  if (typeof feedback !== 'string' || !feedback) return applyRozReplyPrefix(value, prefix);
+  const body = stripRozReplyPrefix(value);
+  return [prefix.trimEnd(), body, body.includes(feedback) ? '' : feedback].filter(Boolean).join('\n\n');
 }
 
 // Compare whole directories, never a partial name such as /repo/src and /repo/src-old.
@@ -245,7 +248,7 @@ type RozTaskEventCardProps = {
   sendingStep?: boolean;
   event: RozTaskEvent;
   onFileOpen?: (filePath: string) => void;
-  onReply?: (id: number, title: string) => void;
+  onReply?: (id: number, title: string, feedback?: string) => void;
 };
 
 /**
@@ -370,14 +373,11 @@ export function RozTaskEventCard({
         )}
       </div>
       <EventBody key={event.id} event={event} targeted={targeted} />
-      {event.artifacts.length > 0 && (
-        <div data-quote-ignore="true" className="min-w-0 space-y-1.5">
-          {event.artifacts.map(artifact => (
-            <ArtifactReader key={artifact.id} artifact={artifact} taskId={event.task}
-              deleted={event.deleted} onFileOpen={onFileOpen} />
-          ))}
-        </div>
-      )}
+      {(event.kind === 'delivery' || event.kind === 'question') && <ArtifactReader
+        key={'reader:' + event.id} artifacts={event.artifacts} taskId={event.task} showDiff={!!event.diffCandidate}
+        deleted={event.deleted} onFileOpen={onFileOpen}
+        onFill={onReply && !conversation?.thread?.archivedAt && !event.deleted
+          ? markdown => onReply(event.id, event.title, markdown) : undefined} />}
       {Boolean(event.filesReported) && !event.files?.length && !event.artifacts.length && (
         <span data-quote-ignore="true" className="text-xs text-muted-foreground">{t('roz:noDeliveredFiles')}</span>
       )}

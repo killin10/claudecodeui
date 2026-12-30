@@ -10,6 +10,7 @@ export const RozPresenceContext = createContext<{
   mainSessionRunning: boolean;
   unread: boolean;
   threads?: RozPresence['threads'];
+  needsInput?: RozPresence['needsInput'];
   refreshPresence?: () => void;
   active?: ReturnType<typeof useOpenThreads>['listing'];
   threadChanged?: ReturnType<typeof useOpenThreads>['applyThread'];

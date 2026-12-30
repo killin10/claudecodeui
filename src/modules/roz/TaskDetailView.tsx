@@ -11,6 +11,7 @@ import { createClientToken, formatDateTime24 } from '@/shared/utils';
 import { RecurringActionButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
 import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
 import { SensorPanel } from '@/modules/roz/SensorPanel';
+import { ArtifactReader } from '@/modules/roz/ArtifactReader';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
 import { TaskWorktree } from '@/modules/roz/TaskWorktree';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -243,6 +244,12 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
+          {!task.deletion && (task.worktree || task.cwd) && <ArtifactReader key={task.id} taskId={task.id}
+            artifacts={detail.artifacts} showDiff diffOnly
+            onFileOpen={path => navigate(ROZ_CONVERSATION_PATH, { state: createRozOutputLocationState(path) })}
+            onFill={readOnly ? undefined : feedback => navigate(task.originUrl || ROZ_CONVERSATION_PATH, {
+              state: { replyTask: { id: task.id, title: task.title, feedback } },
+            })} />}
           {task.latestSessionId && <Link className={PRIMARY} to={rozSessionLink(task.latestSessionId)}>{t('openSession')}</Link>}
           {task.latestReviewSessionId && <Link className={SECONDARY} to={rozSessionLink(task.latestReviewSessionId)}>{t('viewReviewSession')}</Link>}
           {event && <Link className={SECONDARY} to={waiting ? rozReplyLink(event, task.originUrl) : rozEventLink(event, task.originUrl)}>

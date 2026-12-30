@@ -274,7 +274,7 @@ export const rozThreads = {
     return { items: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
   },
   presence(owner: number): RozPresence {
-    return { ...mainPresence(owner), threads: rozDb.threadPresence(owner) };
+    return { ...mainPresence(owner), threads: rozDb.threadPresence(owner), needsInput: rozDb.needsInput(owner) };
   },
   firstMessage(owner: number, id: string, body: string) {
     if (rozDb.thread(owner, id).autoTitle) {

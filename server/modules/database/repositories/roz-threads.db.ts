@@ -144,6 +144,26 @@ export const rozThreadsDb = {
       getConnection().prepare('UPDATE roz_threads SET updated_at=? WHERE owner=? AND id=?').run(Date.now(), owner, id);
   },
 
+  // Use live task state, not historical questions or the first page of the task list.
+  needsInput(owner: number) {
+    return getConnection().prepare(`SELECT t.id AS taskId, m.id AS eventId,
+      CASE WHEN m.id IS NULL THEN t.origin_thread_id ELSE m.thread_id END AS threadId,
+      CASE WHEN t.status<>'waiting' THEN 'issue'
+        WHEN t.approval=1 AND CASE WHEN json_valid(i.payload_json)
+          THEN json_extract(i.payload_json,'$.form.purpose')='draft' END THEN 'draft'
+        ELSE 'question' END AS kind
+      FROM roz_tasks t LEFT JOIN roz_interactions i ON i.rowid=(
+        SELECT q.rowid FROM roz_interactions q WHERE q.task_id=t.id AND q.owner=t.owner AND q.status='pending'
+        ORDER BY q.rowid DESC LIMIT 1)
+      LEFT JOIN roz_timeline_entries m ON m.owner=t.owner AND m.subject_task_id=t.id AND m.id=CASE
+        WHEN t.status='waiting' THEN i.timeline_entry_id ELSE (
+          SELECT MAX(e.id) FROM roz_timeline_entries e WHERE e.owner=t.owner AND e.subject_task_id=t.id
+          AND e.entry_kind='task_event' AND e.role='issue') END
+      WHERE t.owner=? AND t.deletion=0 AND (t.status IN ('failed','interrupted') OR (t.status='waiting' AND i.id IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM roz_threads h WHERE h.owner=t.owner AND h.id=t.origin_thread_id AND h.archived_at IS NOT NULL)
+      ORDER BY t.updated DESC,t.id`).all(owner) as NonNullable<RozPresence['needsInput']>;
+  },
+
   threadPresence(owner: number) {
     return getConnection()
       .prepare(

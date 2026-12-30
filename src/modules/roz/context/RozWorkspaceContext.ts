@@ -34,6 +34,8 @@ export function createTaskObservation(
 /** Binds embedded workspace controls to the Roz header and coordinates the two side panels. */
 export const RozWorkspaceContext = createContext<{
   toolbar: HTMLElement | null;
+  fillReview?: (id: string, title: string, feedback: string) => void;
+  review?: { slot: HTMLElement | null; id?: string; select: (id?: string) => void };
   unread: boolean;
   selected: string | null;
   observation?: ReturnType<typeof createTaskObservation>;

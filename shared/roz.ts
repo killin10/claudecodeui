@@ -387,6 +387,18 @@ export type RozWorktree = {
   blockedRunId?: string;
   reason?: string;
 };
+/** Read-only task checkout. A missing managed tree never switches to the source repository. */
+export type RozTaskDiff = {
+  status: 'ok' | 'worktree_cleaned' | 'not_git_repo' | 'unavailable';
+  repo: string;
+  worktree?: string;
+  branch?: string;
+  baseline?: string;
+  base?: string;
+  truncated?: boolean;
+  files: Array<{ path: string; added: number; removed: number; patch: string; binary?: boolean; truncated?: boolean }>;
+};
+
 //----------------- ROZ CONVERSATIONS ------------
 /** Stable, owner-scoped reference. A delivery identifies one event, never the task's latest output. */
 export type RozThreadSource = { kind: 'main_message' | 'task_delivery' | 'followup'; ref: string };
@@ -415,6 +427,8 @@ export type RozThreadDetail = RozThread & {
 export type RozThreadHistory = { entries: (RozMessage | RozTaskEvent)[]; before: number | null };
 /** Latest incoming item is a snapshot, not a read acknowledgement. */
 export type RozPresence = {
+  /** Pending decisions and current failures across writable conversations, independent of task pagination. */
+  needsInput?: Array<{ taskId: string; threadId: string | null; eventId: number | null; kind: 'draft' | 'question' | 'issue' }>;
   sessionId: string | null; latestId: number;
   threads: Array<{ threadId: string; version: number; latestId: number; pending: number; running: number }>;
 };
@@ -734,6 +748,8 @@ export type RozTaskEvent = {
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;
+  /** A checkout candidate. The diff endpoint resolves Git membership only on demand. */
+  diffCandidate?: number;
   /** Only present on a still actionable final delivery in a writable thread. */
   nextSteps?: string[];
   /** Original interaction prompt, distinct from the full question card with its draft. */

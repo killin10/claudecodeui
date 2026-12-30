@@ -1,0 +1,149 @@
+import { execFile } from 'node:child_process';
+import { constants } from 'node:fs';
+import { open, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+import { managedGitEnvironment } from '@/shared/index.js';
+
+import type { RozTask, RozTaskDiff } from '../../../shared/roz.js';
+
+import { RozError } from './roz-i18n.js';
+import { checkWorktreePath } from './roz-paths.js';
+
+const execute = promisify(execFile);
+const MAX_FILES = 1000;
+const MAX_PATCH = 256_000;
+const MAX_OUTPUT = 2_000_000;
+
+// Avoid optional index writes, external diffs, text conversions, lazy fetches and repository hooks.
+function reader(cwd: string) {
+  const args = ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+    '-c', 'core.bigFileThreshold=16m', '-c', 'diff.autoRefreshIndex=false'];
+  const options = { cwd, env: { ...managedGitEnvironment(), LC_ALL: 'C', GIT_ALLOW_PROTOCOL: '' },
+    timeout: 10_000, maxBuffer: MAX_OUTPUT };
+  async function git(...params: string[]) {
+    const command = [...args, ...params];
+    const result = process.platform === 'darwin'
+      ? await execute('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)(deny file-write* network*)(allow file-write* (literal "/dev/null"))',
+        '/usr/bin/git', ...command], options)
+      : await execute('git', command, options);
+    return result.stdout;
+  }
+  return { git, async disableFilters() {
+    // Git applies clean/process filters on working-tree reads even with --no-textconv.
+    const keys = (await git('config', '--null', '--name-only', '--list')).split('\0');
+    for (const key of new Set(keys)) {
+      if (/^filter\..+\.(clean|process|required)$/i.test(key)) {
+        if (key.includes('=')) throw new Error('Invalid filter');
+        args.push('-c', key + (/\.required$/i.test(key) ? '=false' : '='));
+      }
+    }
+  } };
+}
+
+// On maxBuffer retain complete NUL-delimited names and mark incomplete patches rather than claiming a clean tree.
+async function bounded(read: Promise<string>, result: RozTaskDiff) {
+  try { return await read; } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' &&
+        'stdout' in error && typeof error.stdout === 'string') {
+      result.truncated = true;
+      return error.stdout;
+    }
+    throw error;
+  }
+}
+
+// Git omits untracked files. Read a bounded regular file directly, never a device or a symlink target.
+async function untracked(repo: string, file: RozTaskDiff['files'][number], budget: number) {
+  const target = path.resolve(repo, file.path);
+  if (!budget || !target.startsWith(repo + path.sep) || await realpath(target) !== target) return;
+  const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > Math.min(budget, MAX_PATCH)) return;
+    const bytes = Buffer.alloc(info.size);
+    if ((await handle.read(bytes)).bytesRead !== info.size) return;
+    file.truncated = false;
+    if (bytes.includes(0)) { file.binary = true; return; }
+    const lines = bytes.toString().split('\n');
+    const newline = lines.at(-1) === '';
+    if (newline) lines.pop();
+    file.added = lines.length;
+    const name = JSON.stringify('b/' + file.path);
+    file.patch = `--- /dev/null\n+++ ${name}\n` + (lines.length ? `@@ -0,0 +1,${lines.length} @@\n+${lines.join('\n+')}\n` : '')
+      + (newline ? '' : '\\ No newline at end of file\n');
+  } finally { await handle.close(); }
+}
+
+/** Roz Web router passes the authenticated owner's task, never a request path or revision. */
+export async function readTaskDiff(task: RozTask): Promise<RozTaskDiff> {
+  if (task.deletion) throw new RozError('taskMissing', 404);
+  const w = task.worktree;
+  const result: RozTaskDiff = { status: 'unavailable', repo: task.cwd, files: [] };
+  if (w?.state === 'invalid') return result;
+  const cwd = w ? w.worktreePath : task.cwd;
+  if (w) {
+    Object.assign(result, { repo: w.repoRoot, worktree: cwd, branch: w.branch, baseline: w.baseline, base: w.baseSha });
+    if (w.state === 'removed' || !(await stat(cwd).catch(() => null))?.isDirectory()) return { ...result, status: 'worktree_cleaned' };
+    if (w.state !== 'ready') return result;
+  } else if (!cwd || !path.isAbsolute(cwd)) return { ...result, status: 'not_git_repo' };
+  try {
+    if (w) checkWorktreePath(task.id, w);
+    const root = await reader(cwd).git('rev-parse', '--show-toplevel').catch(() => '');
+    if (!root) return { ...result, status: w ? 'unavailable' : 'not_git_repo' };
+    const repo = await realpath(root.slice(0, -1));
+    const { git, disableFilters } = reader(repo);
+    const branch = (await git('symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')).trim();
+    if (w) {
+      const common = (await git('rev-parse', '--path-format=absolute', '--git-common-dir')).slice(0, -1);
+      if (repo !== await realpath(cwd) || await realpath(common) !== await realpath(w.commonDir) || branch !== w.branch) return result;
+    } else {
+      result.repo = repo;
+      result.branch = branch || 'HEAD';
+    }
+    const head = (await git('rev-parse', '--verify', 'HEAD').catch(() => '')).trim();
+    if (w && !head) return result;
+    let base = head || (await git('hash-object', '-t', 'tree', '/dev/null')).trim();
+    if (w) {
+      const ref = w.baseline && (await git('show-ref', '--verify', '--hash', 'refs/heads/' + w.baseline).catch(() => '')).trim();
+      if (!ref) result.baseline = undefined;
+      base = (await git('merge-base', ref || w.baseSha!, head)).trim();
+    }
+    result.base = base;
+    await disableFilters();
+    // One Git invocation keeps stats and patches in identical order, even for quoted or newline-containing paths.
+    const output = await bounded(git('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
+      '--ignore-submodules=dirty', '--numstat', '-z', '--patch', base, '--'), result);
+    const boundary = output.indexOf('\0\0');
+    const stats = output.slice(0, boundary < 0 ? output.lastIndexOf('\0') : boundary);
+    const patches = boundary < 0 ? [] : output.slice(boundary + 2).split(/^(?=diff --git )/m);
+    let budget = MAX_OUTPUT;
+    function limit(file: RozTaskDiff['files'][number]) {
+      const max = Math.min(budget, MAX_PATCH);
+      if (file.patch.length > max || (file.patch && !file.patch.endsWith('\n'))) {
+        file.patch = file.patch.slice(0, file.patch.lastIndexOf('\n', max - 1) + 1);
+        file.truncated = true;
+      }
+      budget -= file.patch.length;
+      result.files.push(file);
+    }
+    for (const row of stats ? stats.split('\0') : []) {
+      if (result.files.length === MAX_FILES) { result.truncated = true; break; }
+      const [added, removed, ...name] = row.split('\t');
+      const patch = patches[result.files.length];
+      const binary = added === '-';
+      limit({ path: name.join('\t'), binary, added: Number(added) || 0, removed: Number(removed) || 0,
+        patch: binary ? '' : patch ?? '', truncated: !binary && !patch });
+    }
+    const others = await bounded(git('ls-files', '--others', '--exclude-standard', '-z'), result);
+    for (const name of others.split('\0').slice(0, -1)) {
+      if (result.files.length === MAX_FILES) { result.truncated = true; break; }
+      const file = { path: name, patch: '', added: 0, removed: 0, truncated: true };
+      await untracked(repo, file, budget).catch(() => { /* unreadable or changed while listing */ });
+      limit(file);
+    }
+    result.status = 'ok';
+    return result;
+  } catch { return { ...result, files: [], status: 'unavailable' }; }
+}

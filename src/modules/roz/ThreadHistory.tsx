@@ -5,6 +5,7 @@ import { ArrowUpRight, Bookmark, Lock, Quote } from 'lucide-react';
 
 import { ReplyHeader } from '@/modules/roz/MessageReplyHeader';
 import { highlightTranscriptTarget } from '@/shared/utils';
+import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
 import { FollowupsContext } from '@/modules/roz/context/FollowupsContext';
 import { useThreads } from '@/modules/roz/context/ThreadContext';
@@ -17,6 +18,7 @@ import type { RozThreadDetail, RozThreadHistory } from '@shared/roz';
 export function ThreadSource({ thread }: { thread: RozThreadDetail }) {
   const { t } = useTranslation('roz');
   const { material, source } = thread;
+  const fill = useRozWorkspace()?.fillReview;
   const threads = useThreads();
   const followups = useContext(FollowupsContext)!;
   const item = followups.items.find(item => item.id === thread.followupId);
@@ -43,7 +45,8 @@ export function ThreadSource({ thread }: { thread: RozThreadDetail }) {
         : <div className={style}>{body}</div>}
     {item?.point && item.point !== material.excerpt && <p className="truncate px-2 text-xs text-muted-foreground">{item.point}</p>}
     {material.taskId && !!material.artifacts.length && <div className="max-h-[18dvh] space-y-1 overflow-y-auto">
-      {material.artifacts.map(artifact => <ArtifactReader key={artifact.id} artifact={artifact} taskId={material.taskId!} />)}
+      <ArtifactReader key={material.taskId} artifacts={material.artifacts} taskId={material.taskId} showDiff
+        onFill={fill && (markdown => fill(material.taskId!, material.title, markdown))} />
     </div>}
   </section>;
 }
@@ -90,8 +93,7 @@ export function ArchivedThread({ thread, author }: { thread: RozThreadDetail; au
           {last && 'kind' in last && <>
             <Link className="block text-primary" to={'/roz?thread=' + thread.id + '#roz-event-' + last.id}>
               {t('threadFinal')} · {last.title}</Link>
-            {last.artifacts.map(artifact => <ArtifactReader key={artifact.id} taskId={last.task}
-              artifact={artifact} deleted={last.deleted} />)}
+            <ArtifactReader taskId={last.task} artifacts={last.artifacts} deleted={last.deleted} />
           </>}
           {thread.followupId && followups.active && <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Bookmark size={14} />{t('followupSave')} · {linked?.title ?? '#' + thread.followupId} · {

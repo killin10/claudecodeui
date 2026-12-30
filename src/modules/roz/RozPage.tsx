@@ -19,6 +19,7 @@ import { workspacePanels } from '@/modules/roz/utils/workspacePanels';
 import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import { activeRozSessionId, createTaskObservation, RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
+import { NeedsInput } from '@/modules/roz/NeedsInput';
 import { TaskGroupChip } from '@/modules/roz/TaskGroupChip';
 import { ChatChoices } from '@/modules/roz/ChatChoices';
 import { useMessageReply, useReplyDrafts } from '@/modules/roz/hooks/useMessageReply';
@@ -183,7 +184,7 @@ function RozChatHostBridge({
       // A freshly started run may not have posted its first event yet.
       const task = state?.replyTask;
       if (typeof task?.id !== 'string' || typeof task.title !== 'string') return null;
-      return { id: 'task:' + task.id, apply: (value: string) => replaceRozTaskReplyPrefix(value, task.id, task.title) };
+      return { id: 'task:' + task.id, apply: (value: string) => replaceRozTaskReplyPrefix(value, task.id, task.title, task.feedback) };
     }
     const event = events.find((item) => item.id === replyEventId);
     if (!event || event.deleted || event.kind === 'system') return null;
@@ -228,8 +229,8 @@ function RozChatHostBridge({
           syncing={syncing}
           collapsedByDefault={event.kind === 'progress' && event.id < (latestByTask.get(event.task) ?? 0)}
           onFileOpen={onFileOpen ? (filePath) => onFileOpen(filePath) : undefined}
-          onReply={(eventId, title) =>
-            quoteIntoComposer((value) => replaceRozTaskReplyPrefix(value, eventId, title))
+          onReply={(eventId, title, feedback) =>
+            quoteIntoComposer((value) => replaceRozTaskReplyPrefix(value, eventId, title, feedback))
           }
         />
       );
@@ -374,7 +375,7 @@ export function RozPage({
   const threadId = sessionState?.threadId;
   const thread = sessionState?.thread;
   const archived = !!thread?.archivedAt;
-  const { owner } = useMainPresence();
+  const { owner, needsInput } = useMainPresence();
   // Main's unsent Follow-up remains frozen while other conversations own the composer.
   const savedReference = useState<Followup>();
   const [referenceOwner, setReferenceOwner] = useState(owner);
@@ -391,6 +392,10 @@ export function RozPage({
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Keep a native fallback for historical links and tasks outside the overview's first page.
   const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
+  // Keep the review next to the conversation, not inside a clipped timeline row.
+  const [reviewSlot, setReviewSlot] = useState<HTMLElement | null>(null);
+  // Only one event can own the review pane, mutually exclusive with session inspection.
+  const [reviewId, setReviewId] = useState<string>();
   const tasksById = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, task])),
     [overview.sessionTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
@@ -405,6 +410,7 @@ export function RozPage({
   if (panel.key !== panelKey) {
     setPanel({ key: panelKey, sessionId, generation: 0 });
     setSelection(null);
+    setReviewId(undefined);
     setQuote(null);
   } else if (sessionId && panel.sessionId !== sessionId) {
     // The first binding belongs to the already visible panel. Remount only for
@@ -422,11 +428,11 @@ export function RozPage({
     if (lastNavigation.current === location.key) return;
     lastNavigation.current = location.key;
     if (!main || activeTab === 'chat') return;
-    if (new URLSearchParams(location.search).has('message') || followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
+    if (location.state?.replyTask || new URLSearchParams(location.search).has('message') || followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
       || parseRozReplyEventId(location.hash) !== null) {
       onSelectChat?.();
     }
-  }, [activeTab, location.hash, location.key, location.search, main, onSelectChat]);
+  }, [activeTab, location.hash, location.key, location.search, location.state, main, onSelectChat]);
 
   const enabled = main && (ready || archived) && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
@@ -440,6 +446,7 @@ export function RozPage({
   }, [panelKey]);
   const observe = useCallback((id: string, source?: RozTask) => {
     onSelectChat?.();
+    setReviewId(undefined);
     const task = source ?? overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
     // The inspector can pick a non-live role. Routes and historical links still follow the live session.
     const pinned = Boolean(source && activeRozSessionId(source) !== id);
@@ -463,6 +470,7 @@ export function RozPage({
   }, [close, panelKey, selection?.taskId]);
 
   if (selection && !visible) setSelection(null);
+  if (reviewId && !visible) setReviewId(undefined);
   const { findInspectorTask } = overview;
   // Resolve a historical link once when its task is outside the live page. Depend on the
   // missing id, not the overview snapshot: findInspectorTask itself publishes a snapshot.
@@ -504,9 +512,15 @@ export function RozPage({
 
   const host = useMemo(() => ({
     toolbar, unread: overview.unread, selected,
+    fillReview: chatVisible && !archived ? (id: string, title: string, feedback: string) =>
+      setQuote({ id: 'review:' + id, apply: value => replaceRozTaskReplyPrefix(value, id, title, feedback) }) : undefined,
+    review: visible ? { slot: reviewSlot, id: reviewId, select: (id?: string) => {
+      if (id) close();
+      setReviewId(id);
+    } } : undefined,
     observation: createTaskObservation(tasksById, selected, enabled ? observe : undefined),
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  }), [toolbar, reviewSlot, reviewId, visible, chatVisible, archived, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext, origin: RozTask) {
     const event = task.questionEvent ?? task.conversationEvent;
     if ((origin.originThreadId ?? undefined) !== threadId) {
@@ -680,6 +694,7 @@ export function RozPage({
           })}
         </nav>
       </header>
+      {main && !archived && <NeedsInput items={needsInput} />}
       {overview.paused && !settings && (
         <div
           role="status"
@@ -750,6 +765,7 @@ export function RozPage({
           children
         )}
       </div>
+      {reviewId && <aside ref={setReviewSlot} data-quote-ignore="true" className="flex w-[54%] min-w-0 flex-col border-s bg-card empty:hidden" />}
       {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
         onSelectSession={observe} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
       </div>

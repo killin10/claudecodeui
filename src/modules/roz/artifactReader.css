@@ -75,3 +75,65 @@
 .roz-artifact-document :is(.task-markdown, blockquote) > :last-child {
   margin-bottom: 0;
 }
+
+.roz-review-block {
+  position: relative;
+}
+
+.roz-artifact-document .task-markdown > .roz-review-block:first-child > [data-note-body] > :first-child {
+  margin-top: 0;
+}
+
+.roz-add-note {
+  @apply absolute right-full top-0 z-[1] flex min-h-7 w-8 select-none items-center justify-center rounded-md bg-primary/10 text-xs font-medium text-primary opacity-0 hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 md:w-[50px];
+}
+
+.roz-review-block:hover:not(:has(.roz-review-block:hover)) > .roz-add-note {
+  opacity: 1;
+}
+
+.roz-review-block:has(> .roz-note) > [data-note-body] {
+  box-shadow: -3px 0 hsl(var(--primary) / 0.6);
+  padding-inline-start: 0.5rem;
+}
+
+.roz-review-block[data-selecting] > .roz-add-note {
+  visibility: hidden;
+}
+
+.roz-note {
+  @apply my-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-sm font-normal leading-relaxed text-foreground;
+  overflow-wrap: anywhere;
+}
+
+.roz-quote {
+  @apply my-1.5 max-h-28 overflow-auto whitespace-pre-wrap border-s-2 border-primary bg-background/70 px-2 py-1.5 text-[13px] text-muted-foreground;
+}
+
+.roz-diff-line {
+  display: grid;
+  grid-template-columns: 26px 4ch 4ch 3ch minmax(0, 1fr);
+  padding-right: 6px;
+  @apply font-mono text-xs leading-6;
+}
+
+.roz-diff-line > span {
+  @apply select-none text-end text-[11px] text-muted-foreground;
+}
+
+.roz-diff-line > span:last-of-type { text-align: center; color: inherit; }
+.roz-diff-line > code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.roz-diff-line.add { @apply bg-[#e1f7e8] text-green-800 dark:bg-[#163225] dark:text-green-200; }
+.roz-diff-line.del { @apply bg-[#ffeaeb] text-red-800 dark:bg-[#3e2328] dark:text-red-200; }
+.roz-diff-line > button { @apply grid size-6 place-items-center rounded text-primary; }
+.roz-diff-line:hover > button, .roz-diff-line > button:focus-visible { @apply bg-primary text-primary-foreground; }
+.roz-diff-line + .roz-note { @apply mx-3; }
+
+@media (max-width: 920px), (hover: none), (pointer: coarse) {
+  .roz-add-note { width: 30px; opacity: 0.8; }
+  .roz-add-note span { display: none; }
+}
+
+.roz-artifact-document li > .roz-review-block > .roz-add-note {
+  right: calc(100% + 1.4rem);
+}

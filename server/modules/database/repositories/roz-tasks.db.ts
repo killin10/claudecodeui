@@ -1193,6 +1193,7 @@ export const rozTasksDb = {
            COALESCE(t.title,'') AS title,
            (t.deletion <> 0) AS deleted,
            r.session_id AS sessionId,
+           (t.deletion=0 AND (t.worktree IS NOT NULL OR t.cwd<>'')) AS diffCandidate,
            m.files_reported AS filesReported,
            m.role AS kind,
            i.prompt AS question,
