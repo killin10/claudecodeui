@@ -519,9 +519,17 @@ async function invoke(run: AuthenticatedRun, name: string, args: Record<string, 
   if (rozDb.taskOrigin(owner,id)!==threadId) throw new Error('Return to the originating conversation to change this task.');
   if (name === 'manage_task') {
     const quotes = referencedEvents(owner, input.request);
-    if (quotes.length && !quotes.some(q => q.taskId === id) &&
-        !(args.action==='dependencies' && quotes.every(q=>q.kind==='delivery' &&
-          Array.isArray(args.dependsOn) && args.dependsOn.includes(q.taskId) && rozDb.getTask(owner,q.taskId)?.originThreadId!==threadId))) throw new Error('Select the task in the quoted message.');
+    if (quotes.length && !quotes.some(q => q.taskId === id)) {
+      const { dependsOn } = args;
+      // A delivery can supply an external dependency or prompt new local work for an existing batch.
+      const allowed = args.action === 'dependencies' && Array.isArray(dependsOn) &&
+        quotes.every(q => q.kind === 'delivery') && (
+          quotes.every(q => dependsOn.includes(q.taskId) && rozDb.getTask(owner, q.taskId)?.originThreadId !== threadId) ||
+          dependsOn.some(depId => typeof depId === 'string' && rozDb.isTaskCreatedByRun(owner, depId, run.id) &&
+            rozDb.getTask(owner, depId)?.originThreadId === threadId)
+        );
+      if (!allowed) throw new Error('Select the task in the quoted message.');
+    }
     if (typeof args.action !== 'string' || !manageActions.includes(args.action)) throw new Error('Unknown task action.');
     const key = run.id + ':manage:' + id + ':' + args.action;
     if (args.sensor !== undefined && args.action !== 'sensor') throw new Error('sensor requires action sensor.');

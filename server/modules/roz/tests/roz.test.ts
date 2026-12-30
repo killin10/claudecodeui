@@ -1085,7 +1085,7 @@ test('quoted links resolve in order, deduplicate by event identity and ignore fo
   assert.deepEqual(referencedEvents(owner, '['.repeat(30000) + ' text ' + link), [delivery]);
 });
 
-test('main chat references scope MCP replies and management to each quoted task and its own questions', async () => {
+test('main chat references scope MCP replies and management to each quoted task and its own questions', async (t) => {
   const { rozDb } = await import('@/modules/database/index.js');
   const { runRozChat } = await import('../roz-session.js');
   const { resolveActiveRozContext } = await import('@/modules/providers/index.js');
@@ -1136,14 +1136,54 @@ test('main chat references scope MCP replies and management to each quoted task 
       const value = (result.content as { text: string }[])[0].text;
       assert.equal(Boolean(result.isError), Boolean(error), value);
       if (error) assert.equal(value, error);
+      return value;
     }
     return {
       input,
+      call,
+      createTask: async (title: string) => JSON.parse(await call('create_task', {
+        title, requirement: 'Check', criteria: 'Report', requiresApproval: false,
+      })).id as string,
       reply: (id: string, answer?: string, error?: string) =>
         call('reply_to_task', { ...target(id), body: 'v2', questionId: answer }, error),
       pause: (id: string, error?: string) => call('manage_task', { ...target(id), action: 'pause' }, error),
     };
   }
+  await t.test('only delivery quotes allow adding a task created in this turn and conversation to a waiting batch', async () => {
+    const batch = rozService.create(owner, selection, {
+      title: 'Integrate', requirement: 'Merge', criteria: 'Test', requiresApproval: false, dependsOn: [c],
+    });
+    const edit = { ...target(batch.id), action: 'dependencies' };
+    let previous = '';
+    for (const quote of [question, `${delivery} ${question}`, hidden]) {
+      await runRozChat(session, owner, quote, writer, async () => {
+        const { call, createTask } = tools();
+        previous = await createTask('Earlier work');
+        await call('manage_task', { ...edit, dependsOn: [c, previous] }, manageError);
+      });
+    }
+    await runRozChat(session, owner, delivery, writer, async () => {
+      const { call, createTask } = tools();
+      await call('manage_task', { ...edit, dependsOn: [c, previous] }, manageError);
+      const fresh = await createTask('New work');
+      await call('manage_task', { ...edit, dependsOn: [a] }, manageError);
+      const dependsOn = [c, fresh];
+      for (const action of ['stop', 'pause', 'resume', 'reschedule', 'update_requirement', 'execution', 'sensor']) {
+        await call('manage_task', { ...edit, action, dependsOn }, manageError);
+      }
+      // Even a matching creator must not authorize a dependency from another conversation.
+      const { rozThreads } = await import('../roz-threads.service.js');
+      const side = rozThreads.create(owner, { clientToken: 'other-thread' });
+      const other = await createTask('Other work');
+      db.prepare('UPDATE roz_tasks SET origin_thread_id=? WHERE id=?').run(side.id, other);
+      await call('manage_task', { ...edit, dependsOn: [other] }, manageError);
+      await call('manage_task', { ...edit, ...target(other), dependsOn }, 'Return to the originating conversation to change this task.');
+      await call('manage_task', { ...edit, dependsOn: [batch.id, fresh] }, rozStrings().dependencyCycle);
+      await call('manage_task', { ...edit, ...target(c), dependsOn: [fresh] }, rozStrings().actionUnavailable);
+      await call('manage_task', { ...edit, dependsOn });
+      assert.deepEqual(rozService.task(owner, batch.id).dependsOn, dependsOn);
+    });
+  });
   await runRozChat(session, owner, delivery, writer, async () => {
     const { input, reply, pause } = tools();
     assert.equal(input.quotedEvent?.taskId, a);
