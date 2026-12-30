@@ -223,7 +223,10 @@ export function ArtifactReader(props: ReaderProps) {
   }, [open, review, expanded]);
   if (!diff && !artifacts.length) return null;
   const content = open && <ReviewSurface {...props} params={params} change={change} header={header} close={close}
-    onFill={onFill && (markdown => { close(); onFill(markdown); })} actions={<>
+    onFill={onFill && (markdown => {
+      if (onFill(markdown) === false) return false;
+      close();
+    })} actions={<>
       <button type="button" className={action} title={toggleLabel} aria-label={toggleLabel} aria-expanded={expanded}
         onClick={() => resize(!expanded)}>
         {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}

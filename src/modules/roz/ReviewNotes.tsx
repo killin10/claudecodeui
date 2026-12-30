@@ -38,12 +38,36 @@ function load(key: string, fallback: Note[] = []): Note[] {
   } catch { return fallback; }
 }
 
-function formatNote({ source, body }: Note, suggestion: string) {
+const FENCE_LANGUAGES = new Map([
+  ['java', 'java'], ['ts', 'ts'], ['tsx', 'ts'], ['js', 'js'], ['jsx', 'jsx'], ['py', 'python'],
+  ['go', 'go'], ['kt', 'kotlin'], ['json', 'json'], ['yaml', 'yaml'], ['yml', 'yaml'], ['sh', 'sh'],
+  ['css', 'css'], ['html', 'html'], ['md', 'markdown'], ['sql', 'sql'],
+]);
+
+function codeExcerpt(path: string, code: string) {
+  // ReviewLine stores the raw patch, including one column for +, - or context.
+  const lines = code.split(/\r?\n/).map(line => line.replace(/^[ +\-]/, ''));
+  const indent = Math.min(...lines.filter(line => line.trim()).map(line => line.search(/\S/)));
+  const snippet = lines.map(line => line.slice(indent)).join('\n');
+  const fence = '`'.repeat(Math.max(2, ...(snippet.match(/`+/g) ?? []).map(run => run.length)) + 1);
+  const extension = /\.(\w+)$/.exec(path)?.[1].toLowerCase() ?? '';
+  return `${fence}${FENCE_LANGUAGES.get(extension) ?? ''}\n${snippet}\n${fence}`;
+}
+
+function quoteExcerpt(text: string) {
+  // Selected text is already rendered. Don't parse its indentation or block markers again.
+  return text.split(/\r?\n/).map(line => '> ' + line.trimStart()
+    .replace(/^([>#+*`~_=-])/, '\\$1')
+    .replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2')).join('\n');
+}
+
+function formatNote({ source, body }: Note, number: number, suggestion: string) {
   const code = 'path' in source;
   const heading = code ? '`' + source.path.replace(/`/g, 'ˋ') + ':' + source.line + '`'
     : [source.title, source.section].filter(Boolean).join(' · ');
-  const excerpt = code ? source.code : source.quote || source.excerpt;
-  return `### ${heading}\n\n> ${excerpt.replace(/\n/g, '\n> ')}\n\n${suggestion}：${body}`;
+  const excerpt = code ? codeExcerpt(source.path, source.code) : quoteExcerpt(source.quote || source.excerpt);
+  // Keep the number inline so each excerpt can use the full bubble width outside a list.
+  return `**${number}.** ${heading}\n\n${excerpt}\n\n**${suggestion}**：${body}`;
 }
 
 const primary = 'rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50';
@@ -92,7 +116,9 @@ export function ReviewNotes({ taskId, children, onFill, standalone }: {
   useEffect(() => {
     if (panel) dialog.current?.showModal?.();
   }, [panel]);
-  const markdown = panel === 'preview' ? ['## ' + t('feedback'), ...notes.map(n => formatNote(n, t('noteSuggestion')))].join('\n\n') : '';
+  const markdown = panel === 'preview' ? [
+    `**${t('feedback')}**`, ...notes.map((note, i) => formatNote(note, i + 1, t('noteSuggestion'))),
+  ].join('\n\n') : '';
   function save(note: Note) {
     update(prev => prev.some(n => n.id === note.id) ? prev.map(n => n.id === note.id ? note : n) : [...prev, note]);
     edit(undefined);
@@ -130,8 +156,12 @@ export function ReviewNotes({ taskId, children, onFill, standalone }: {
           setPanel(undefined);
           update(() => []);
         }}>{t('common:buttons.confirm')}</button> : <button type="button" className={primary} disabled={!onFill} onClick={() => {
-          if (onFill?.(markdown) === false) setResult('failed');
-          else setPanel(undefined);
+          if (onFill?.(markdown) === false) {
+            setResult('failed');
+            return;
+          }
+          update(() => []);
+          setPanel(undefined);
         }}>{t(!onFill ? 'threadReadOnly' : standalone ? 'returnFeedback' : 'fillNotes')}</button>}
       </div>
     </dialog>}

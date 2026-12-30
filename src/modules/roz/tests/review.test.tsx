@@ -1,7 +1,9 @@
-import { fireEvent, render, within } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
+import ReactMarkdown from 'react-markdown';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import remarkGfm from 'remark-gfm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
@@ -10,6 +12,7 @@ import { RozReviewPage } from '@/modules/roz/RozReviewPage';
 import { NeedsInput } from '@/modules/roz/NeedsInput';
 import { RozTaskEventCard, replaceRozTaskReplyPrefix } from '@/modules/roz/RozTaskEventCard';
 import { api } from '@/shared/api';
+import * as utils from '@/shared/utils';
 import type { RozTaskEvent } from '@shared/roz';
 
 vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
@@ -182,7 +185,7 @@ it('keeps native selection, dismisses on Escape and can revert a quote to its bl
   fireEvent.change(view.getByLabelText('批注内容'), { target: { value: '说明一下' } });
   fireEvent.click(view.getByText('暂存批注'));
   fireEvent.click(view.getByText('预览并填入回复框'));
-  expect(view.baseElement.querySelector('dialog pre')?.textContent).toContain('范围\n\n> 选择 内容\n\n修改意见：说明一下');
+  expect(view.baseElement.querySelector('dialog pre')?.textContent).toContain('范围\n\n> 选择 内容\n\n**修改意见**：说明一下');
   fireEvent.click(view.getByText('取消'));
   fireEvent.click(view.getByLabelText('编辑批注'));
   fireEvent.click(view.getByLabelText('清除引用'));
@@ -192,6 +195,70 @@ it('keeps native selection, dismisses on Escape and can revert a quote to its bl
   fireEvent.click(view.getByText('确认'));
   expect(view.getByText('已暂存 0 条批注')).toBeTruthy();
   expect(reply).not.toHaveBeenCalled();
+});
+
+it('fences a removed, indented diff line without turning it into a quoted list', async () => {
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', files: [
+    { path: 'src/Config.java', added: 0, removed: 1, patch: '@@ -9 +8,0 @@\n-     @Value("${timeout}")' },
+  ] }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  fireEvent.click(await view.findByLabelText('添加批注 · −9'));
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: '保留默认值' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  const markdown = view.baseElement.querySelector('dialog pre')?.textContent;
+  expect(markdown).toBe([
+    '**评审反馈**', '**1.** `src/Config.java:9`', '```java\n@Value("${timeout}")\n```', '**修改意见**：保留默认值',
+  ].join('\n\n'));
+});
+
+it('keeps saved snippets literal and artifact text in a single flat quote', async () => {
+  const sources = [
+    { path: 'View.TSX', line: 4, code: '+    if (ok) {\n+      log("```");\n+    }' },
+    { path: 'unknown.xyz', line: 2, code: ' ---flag' },
+    { title: 'Design', section: '范围', excerpt: '    - alpha\n* beta\n1. gamma\n    delta\n> nested' },
+  ];
+  localStorage.setItem('roz:notes:v1::task', JSON.stringify(sources.map((source, i) => ({
+    id: String(i), anchor: String(i), source, body: '修改 ' + i,
+  }))));
+  const view = card();
+  fireEvent.click(view.getByTitle('Design'));
+  await view.findByText('内容');
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  fireEvent.click(view.getByText('填入回复框'));
+  const md = reply.mock.calls[0][2];
+  expect(md).toContain('````ts\nif (ok) {\n  log("```");\n}\n````');
+  expect(md).toContain('**2.** `unknown.xyz:2`\n\n```\n---flag\n```');
+  expect(md).toContain('**3.** Design · 范围');
+  const { container } = render(<ReactMarkdown remarkPlugins={[remarkGfm]}>{md}</ReactMarkdown>);
+  expect(container.querySelectorAll('blockquote')).toHaveLength(1);
+  expect(container.querySelector('blockquote')?.textContent?.trim()).toBe('- alpha\n* beta\n1. gamma\ndelta\n> nested');
+  expect(container.querySelector('h2,h3,ul,ol,blockquote pre')).toBeNull();
+  expect(container.querySelectorAll('pre')).toHaveLength(2);
+});
+
+it('retains the preview on a failed fill and clears saved notes only after retry succeeds', async () => {
+  const view = card();
+  fireEvent.click(view.getByTitle('Design'));
+  await view.findByText('内容');
+  fireEvent.click(view.getAllByLabelText('添加批注')[1]);
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: '重试后清空' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  const key = 'roz:notes:v1::task';
+  const saved = localStorage.getItem(key);
+  expect(saved).toContain('重试后清空');
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  reply.mockReturnValueOnce(false);
+  fireEvent.click(view.getByText('填入回复框'));
+  expect(view.getByRole('alert', { hidden: true })).toBeTruthy();
+  expect(localStorage.getItem(key)).toBe(saved);
+  fireEvent.click(view.getByText('填入回复框'));
+  expect(reply.mock.calls[1]).toEqual(reply.mock.calls[0]);
+  expect(localStorage.getItem(key)).toBeNull();
+  fireEvent.click(view.getByTitle('Design'));
+  await view.findByText('内容');
+  expect(view.getByText('已暂存 0 条批注')).toBeTruthy();
 });
 
 it('mixes versioned notes and old/new lines, restores only this task, and fills only on confirmation', async () => {
@@ -231,7 +298,7 @@ it('mixes versioned notes and old/new lines, restores only this task, and fills 
   fireEvent.click(restored.getByText('填入回复框'));
   expect(reply).toHaveBeenCalledWith(51, 'Task', expect.stringContaining('`src/a.ts:12`'));
   const md = reply.mock.calls[0][2];
-  expect(md).toMatch(/范围[\s\S]+revised[\s\S]+new[\s\S]+rename/);
+  expect(md).toContain('**修改意见**：revised\n\n**2.** `src/a.ts:12`\n\n```ts\nnew\n```\n\n**修改意见**：rename');
   expect(md).not.toContain('obsolete');
   const value = replaceRozTaskReplyPrefix('existing', 51, 'Task', md);
   expect(value).toContain('#roz-event-51');
@@ -348,10 +415,18 @@ it('restores the exact review URL, synchronizes saved notes and hands off only o
   const again = reviewRoute(query);
   await again.findByText('内容');
   fireEvent.click(again.getByText('预览并填入回复框'));
-  expect(again.getByText('复制反馈 Markdown')).toBeTruthy();
+  const copy = vi.spyOn(utils, 'copyTextToClipboard').mockResolvedValue(true);
+  await act(async () => { fireEvent.click(again.getByText('复制反馈 Markdown')); });
+  expect(copy).toHaveBeenCalledWith(expect.stringContaining('rename'));
+  expect(localStorage.getItem(key)).toBe(saved);
   expect(again.queryByText('chat')).toBeNull();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
+  fireEvent.click(again.getByText('带回原对话填入回复框'));
+  expect(again.getByRole('alert', { hidden: true })).toBeTruthy();
+  expect(localStorage.getItem(key)).toBe(saved);
   fireEvent.click(again.getByText('带回原对话填入回复框'));
   expect(again.getByTestId('location').textContent).toMatch(/^\/roz\?thread=side[a-f0-9]{32}$/);
+  expect(localStorage.getItem(key)).toBeNull();
   expect(reply).not.toHaveBeenCalled();
 });
 

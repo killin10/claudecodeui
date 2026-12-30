@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import { stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
+import { normalizeInlineCodeFences, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
+
+test('inline fence cleanup preserves longer fences and literal triples inside them', () => {
+  const feedback = '````ts\nconst label = "```retry```";\n````';
+  assert.equal(normalizeInlineCodeFences(feedback), feedback);
+  assert.equal(normalizeInlineCodeFences('See ```foo```.'), 'See `foo`.');
+});
 
 test('stripProposedPlanEnvelope removes a complete outer plan envelope', () => {
   assert.equal(

@@ -2,6 +2,8 @@ import { formatTime24 } from '@/shared/utils';
 
 export function normalizeInlineCodeFences(text: string) {
   if (!text || typeof text !== 'string') return text;
+  // Longer fences deliberately contain literal backticks. Let CommonMark handle those messages.
+  if (/^ {0,3}`{4,}/m.test(text)) return text;
   try {
     return text.replace(/```[ \t]*([^\n\r]+?)[ \t]*```/g, '`$1`');
   } catch {
