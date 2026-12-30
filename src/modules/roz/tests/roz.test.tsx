@@ -1642,6 +1642,7 @@ describe('roz UI', () => {
       body: 'Review ended without a valid verdict. How should we proceed? run_command denied',
       time: 2000,
       run: 'run-77',
+      form: { purpose: 'clarify', questionId: 'q', revision: 1 },
       artifacts: [],
     };
     rozApi.events.mockResolvedValue(new Response(JSON.stringify([taskEvent])));
@@ -1700,9 +1701,12 @@ describe('roz UI', () => {
     assert.equal(capturedExtension?.pendingComposerTransform?.id, '77');
     assert.equal(capturedExtension?.applyQuotePrefix?.('[Old](/roz#roz-event-1) draft', formatRozTaskReplyPrefix(77, taskEvent.title)),
       '[Nightly Check](/roz#roz-event-77) draft');
-    const questionCard = capturedExtension?.renderTimelineEvent?.(injected, { quoteIntoComposer: vi.fn() });
+    const quoteIntoComposer = vi.fn();
+    const questionCard = capturedExtension?.renderTimelineEvent?.(injected, { quoteIntoComposer });
     const question = render(<MemoryRouter>{questionCard}</MemoryRouter>);
     assert.ok(question.getByText(taskEvent.body).closest('[data-quote-body]'));
+    fireEvent.click(question.getByRole('button', { name: 'roz:reply' }));
+    expect(quoteIntoComposer.mock.calls[0][0]('my answer')).toBe('[Nightly Check](/roz#roz-event-77) my answer');
     question.unmount();
     const summary = 'memory.md · Daily notes';
     const notice = { ...taskEvent, kind: 'system', body: `${summary}\nmemory.md\n@@ 3 @@\n+- 新规则` };

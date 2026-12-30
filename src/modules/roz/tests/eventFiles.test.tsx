@@ -13,13 +13,13 @@ vi.mock('@/shared/utils', async (load) => ({
   copyTextToClipboard: vi.fn(),
 }));
 
-async function renderFiles(files: RozOutputFile[]) {
+async function renderFiles(files: RozOutputFile[], diffCandidate?: number) {
   const zh = i18n.cloneInstance();
   await zh.changeLanguage('zh-CN');
   const open = vi.fn();
   const event: RozTaskEvent = {
     id: 1, task: 'fixture', run: 'run-1', title: 'Task', kind: 'delivery', body: '', time: 1,
-    files, artifacts: [{ id: 'a', title: 'Artifact', path: '/tmp/artifact' }],
+    files, diffCandidate, artifacts: [{ id: 'a', title: 'Artifact', path: '/tmp/artifact' }],
   };
   return { open, ...render(<I18nextProvider i18n={zh}><MemoryRouter>
     <RozTaskEventCard event={event} onFileOpen={open} onReply={vi.fn()} />
@@ -62,6 +62,15 @@ describe('delivered files disclosure', () => {
     fireEvent.click(view.getByRole('button', { expanded: false }));
     expect(view.getByText('Worktree 已清理')).toBeTruthy();
     expect(view.getByTitle('/old').closest('button')).toBeNull();
+  });
+
+  it.each([0, undefined])('keeps an external preview accessible without inferring a Git diff (%s)', async candidate => {
+    const path = '/home/user/.cloudcli/roz-data/previews/preview.html';
+    const view = await renderFiles([{ path, change: 'created' }], candidate);
+    expect(view.queryByRole('button', { name: '查看代码改动' })).toBeNull();
+    fireEvent.click(view.getByRole('button', { expanded: false }));
+    fireEvent.click(view.getByTitle(path));
+    expect(view.open).toHaveBeenCalledWith(path);
   });
 
   it('omits the summary for an empty file list', async () => {

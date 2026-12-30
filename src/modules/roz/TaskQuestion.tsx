@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -82,9 +83,10 @@ export function TaskQuestion({ event, onRefresh, disabled, resultLabel, replyBod
     {draft && <p className="text-xs text-muted-foreground">{t('choiceRevision', { revision })}</p>}
     <ChoiceForm choices={choices} selected={selected} onSelect={setSelected} text={text} onText={setText}
       busy={!!disabled || state === 'sending'} error={error} onSend={() => void send(false)}
-      sendLabel={draft ? t('choiceFeedback') : undefined}>
+      variant={purpose}>
       {draft && <button type="button" disabled={!!selected.length} onClick={() => void send(true)}
-        className="min-h-9 min-w-0 flex-1 rounded-lg bg-primary px-1 text-xs font-medium text-primary-foreground disabled:opacity-50 sm:text-sm">
+        className="inline-flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-1 text-xs font-medium text-primary-foreground shadow-sm enabled:hover:bg-primary/90 disabled:opacity-50 sm:text-sm">
+        <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         {t('choiceApprove')}
       </button>}
     </ChoiceForm>

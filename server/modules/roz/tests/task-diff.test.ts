@@ -74,7 +74,7 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.equal(res.headers.get('cache-control'), 'no-store');
     return await res.json() as RozTaskDiff;
   };
-  await t.test('delivery diff candidates require a worktree or two different recorded commits, not just cwd', async () => {
+  await t.test('without files a delivery needs a worktree or two different recorded commits, not just cwd', async () => {
     const { taskEvents } = await import('../roz-events.js');
     db.exec(`INSERT INTO roz_timeline_entries(owner,subject_task_id,entry_kind,role,body) VALUES
       (1,'${task}','task_event','delivery','Worktree'),
@@ -90,6 +90,45 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     record.run(baseSha, 'b'.repeat(40));
     assert.equal(candidates().at(-1), 1);
     record.run(null, null);
+  });
+  await t.test('only files in the task checkout count toward this delivery, including from a nested cwd', async () => {
+    const { taskEvents } = await import('../roz-events.js');
+    const { rozDb } = await import('@/modules/database/index.js');
+    const root = join(home, 'project');
+    const sub = join(root, 'sub');
+    mkdirSync(sub, { recursive: true });
+    git(root, 'init', '-q', '-b', 'main');
+    const file = join(root, 'file');
+    writeFileSync(file, 'before');
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'initial');
+    const sha = git(root, 'rev-parse', 'HEAD');
+    insert.run('nested', sub, null);
+    db.prepare("UPDATE roz_tasks SET git_base_sha=?,git_head_sha=? WHERE id='nested'").run(sha, sha);
+    const preview = join(home, 'project-preview', 'preview.html');
+    mkdirSync(join(home, 'project-preview'));
+    writeFileSync(preview, 'preview');
+    const delivery = (id: string, ...paths: string[]) => {
+      const entry = db.prepare(`INSERT INTO roz_timeline_entries(owner,subject_task_id,entry_kind,role,body)
+        VALUES (1,?,'task_event','delivery','Files')`).run(id);
+      const eventId = Number(entry.lastInsertRowid);
+      for (const path of paths) rozDb.upsertOutputFile(id, '', null, eventId, path, 'created');
+      return eventId;
+    };
+    const first = delivery('nested', preview);
+    const events = () => taskEvents(1, first - 1);
+    assert.equal(git(root, 'status', '--porcelain'), '');
+    assert.equal(events()[0].diffCandidate, 0);
+    assert.equal(events()[0].files?.[0].path, preview);
+    assert.ok(!('cwd' in events()[0]));
+    writeFileSync(file, 'after');
+    delivery('nested', preview, file);
+    delivery('plain', preview);
+    symlinkSync(join(home, 'project-preview'), join(root, 'previews'));
+    delivery('nested', join(root, 'previews', 'preview.html'), join(root, 'missing'));
+    assert.deepEqual(events().map(event => event.diffCandidate), [0, 1, 0, 0]);
+    db.prepare("UPDATE roz_tasks SET git_head_sha=? WHERE id='nested'").run('b'.repeat(40));
+    assert.equal(events()[0].diffCandidate, 1);
   });
   await t.test('presence groups only current, owned questions and failures', async () => {
     db.exec(`UPDATE roz_tasks SET status='waiting',approval=1 WHERE id IN ('${task}','repo');

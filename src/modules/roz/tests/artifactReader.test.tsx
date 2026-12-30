@@ -54,12 +54,12 @@ describe('Roz artifact reader', () => {
     expect(diff).not.toHaveBeenCalled();
   });
 
-  it('offers a diff for files on this delivery alone unless the task was deleted', async () => {
+  it('uses the server candidate for in-repository files unless the task was deleted', async () => {
     const files: RozTaskEvent['files'] = [{ path: '/repo/file', change: 'modified' }];
-    const view = await card({ files, diffCandidate: 0 });
+    const view = await card({ files, diffCandidate: 1 });
     expect(view.getByRole('button', { name: '查看代码改动' })).toBeTruthy();
     view.unmount();
-    const deleted = await card({ files, diffCandidate: 0, deleted: 1 });
+    const deleted = await card({ files, diffCandidate: 1, deleted: 1 });
     expect(deleted.queryByRole('button', { name: '查看代码改动' })).toBeNull();
   });
 

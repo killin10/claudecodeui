@@ -18,6 +18,7 @@ import { rozThreadsDb } from './roz-threads.db.js';
 
 /** Raw task event row before service-layer attachment of artifact paths and output files. */
 type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'> & {
+  cwd: string | null;
   interactionStatus: NonNullable<RozTaskEvent['interaction']>['status'] | null;
   resolutionJson: string | null;
   formJson: string | null;
@@ -1203,6 +1204,7 @@ export const rozTasksDb = {
            COALESCE(t.title,'') AS title,
            (t.deletion <> 0) AS deleted,
            r.session_id AS sessionId,
+           t.cwd,
            (t.deletion=0 AND (t.worktree IS NOT NULL OR CASE WHEN m.role='delivery'
              THEN COALESCE(t.git_base_sha,'')<>'' AND COALESCE(t.git_head_sha,'')<>'' AND t.git_base_sha<>t.git_head_sha
              ELSE t.cwd<>'' END)) AS diffCandidate,

@@ -127,14 +127,16 @@ it('only writable deliveries show equal plain next steps outside the quote and f
 it('requires a separate submit for task radio choices, then retries the same approval with its note', async () => {
   const command = vi.spyOn(api.roz, 'taskCommand').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(Response.json({}));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RozTaskEventCard event={event} /></MemoryRouter>);
-  const approve = screen.getByText('Approve draft') as HTMLButtonElement;
+  const approve = screen.getByText('Approve and continue') as HTMLButtonElement;
   expect(approve.parentElement).toBe(screen.getByText('Send feedback').parentElement);
   expect(approve.parentElement?.className).toContain('flex-nowrap');
   fireEvent.click(screen.getAllByRole('radio')[0]);
   expect(approve.disabled).toBe(true);
+  expect(approve.className).toContain('bg-primary');
+  expect(screen.getByText('Send feedback').className).not.toContain('bg-primary');
   expect(command).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Clear selection'));
-  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: 'Extra' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Extra' } });
   fireEvent.click(approve);
   await screen.findByText('offline');
   fireEvent.click(approve);
@@ -146,6 +148,62 @@ it('requires a separate submit for task radio choices, then retries the same app
   expect(screen.queryByRole('radio')).toBeNull();
 });
 
+it('keeps draft approval primary even without options and quotes without submitting', () => {
+  const reply = vi.fn();
+  const command = vi.spyOn(api.roz, 'taskCommand');
+  const row = { ...event, form: { ...event.form!, choices: undefined } };
+  render(<MemoryRouter><RozTaskEventCard event={row} onReply={reply} /></MemoryRouter>);
+  expect(screen.getByRole('button', { name: 'Approve and continue' }).className).toContain('bg-primary');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Edit this' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Quote to discuss' }));
+  expect(reply).toHaveBeenCalledWith(9, 'Draft');
+  expect(command).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue('Edit this')).toBeTruthy();
+});
+
+it.each(['single', 'multiple'] as const)('lights up %s task submission with a selection or text alone', async mode => {
+  const command = vi.spyOn(api.roz, 'taskCommand').mockResolvedValue(Response.json({}));
+  const form = { ...event.form!, purpose: 'clarify' as const, choices: { ...choices, mode } };
+  render(<MemoryRouter><RozTaskEventCard event={{ ...event, form }} onReply={vi.fn()} /></MemoryRouter>);
+  const send = screen.getByRole('button', { name: 'Submit reply' }) as HTMLButtonElement;
+  const note = screen.getByRole('textbox', { name: 'Additional details (optional)' });
+  expect(send.disabled).toBe(true);
+  expect(screen.getByText('Quote to discuss').className).not.toContain('bg-amber');
+  fireEvent.click(screen.getAllByRole(mode === 'single' ? 'radio' : 'checkbox')[0]);
+  expect(send.disabled).toBe(false);
+  expect(send.classList.contains('bg-primary')).toBe(true);
+  expect(command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Clear selection'));
+  fireEvent.change(note, { target: { value: '  ' } });
+  expect(send.disabled).toBe(true);
+  fireEvent.change(note, { target: { value: 'Another option' } });
+  expect(send.disabled).toBe(false);
+  fireEvent.click(send);
+  await screen.findByText('Another option');
+  expect(command.mock.calls[0][1]).toEqual({ action: 'answer_question', requestId: expect.any(String),
+    revision: 3, questionId: 'q', selectedIds: [], text: 'Another option' });
+  expect(screen.queryByText('Quote to discuss')).toBeNull();
+  expect(screen.getByText('Reply to task').className).not.toContain('bg-amber');
+});
+
+it('uses only the main composer for a free-text question and keeps its answer visible', () => {
+  const reply = vi.fn();
+  const card = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} onReply={reply} /></MemoryRouter>;
+  const form = { ...event.form!, purpose: 'clarify' as const, choices: undefined };
+  const { container, rerender } = render(card({ ...event, form }));
+  expect(container.querySelector('textarea,form')).toBeNull();
+  expect(screen.queryByText('Send reply')).toBeNull();
+  const button = screen.getByRole('button', { name: 'Reply to task' });
+  expect(button.className).toContain('bg-amber');
+  fireEvent.click(button);
+  expect(reply).toHaveBeenCalledWith(9, 'Draft');
+  rerender(card({ ...event, form: { ...form, choices: { mode: 'single', items: [] } } }));
+  expect(container.querySelector('form')).toBeNull();
+  rerender(card({ ...event, form: undefined, interaction: { status: 'answered', body: 'From chat' } }));
+  expect(screen.getByText('From chat')).toBeTruthy();
+  expect(screen.getByText('Reply to task').className).not.toContain('bg-amber');
+});
+
 it('switches the whole card after submission, preserving choice order, plain text and server precedence', async () => {
   vi.spyOn(api.roz, 'taskCommand').mockResolvedValue(Response.json({}));
   const renderCard = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} onReply={vi.fn()} /></MemoryRouter>;
@@ -154,11 +212,12 @@ it('switches the whole card after submission, preserving choice order, plain tex
   }));
   expect(screen.getByText('Needs your reply').className).toContain('amber');
   expect(container.firstElementChild?.className).toContain('border-s-amber');
-  expect(screen.getByText('Reply to task').className).toContain('bg-amber');
+  expect(screen.getByText('Quote to discuss').className).toContain('border-border');
+  expect(screen.queryByText('Reply to task')).toBeNull();
   const boxes = screen.getAllByRole('checkbox');
   fireEvent.click(boxes[1]);
   fireEvent.click(boxes[0]);
-  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: '  <img src=x>  ' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '  <img src=x>  ' } });
   fireEvent.click(screen.getByText('Send feedback'));
   await screen.findByText('A、B <img src=x>');
   expect(container.querySelector('img, form')).toBeNull();
@@ -189,7 +248,7 @@ it('folds long plain text, and falls back to the old boolean when no reply was s
 it('keeps unsent text separate from a question cancelled elsewhere', () => {
   const card = (row: RozTaskEvent) => <MemoryRouter><RozTaskEventCard event={row} /></MemoryRouter>;
   const { rerender } = render(card(event));
-  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: 'Unsent draft' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Unsent draft' } });
   rerender(card({ ...event, form: undefined, interaction: { status: 'cancelled' } }));
   expect(screen.getByRole('alert').textContent).toContain('Unsent draft');
   expect(screen.queryByText('Replied')).toBeNull();
@@ -210,11 +269,11 @@ it.each(['single', 'multiple'] as const)('sends %s feedback without an approval 
   const refresh = vi.fn();
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RozTaskEventCard event={{ ...event, form }} onRefresh={refresh} /></MemoryRouter>);
   fireEvent.click(screen.getAllByRole(mode === 'single' ? 'radio' : 'checkbox')[1]);
-  fireEvent.change(screen.getByLabelText('Additional details'), { target: { value: '通过' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '通过' } });
   fireEvent.click(screen.getByText('Send feedback'));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect(command.mock.calls[0][1]).toEqual({ action: 'answer_question', requestId: expect.any(String), revision: 3,
     questionId: 'q', selectedIds: ['b'], text: '通过' });
   expect(screen.getByText(/通过/)).toBeTruthy();
-  expect(screen.queryByText('Approve draft')).toBeNull();
+  expect(screen.queryByText('Approve and continue')).toBeNull();
 });

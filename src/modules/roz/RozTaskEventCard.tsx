@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp, CircleMinus } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleHelp, CircleMinus, MessageSquareText, Reply } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router-dom';
@@ -27,6 +27,8 @@ type EventVisualStyle = {
   badge: string;
   replyButton: string;
 };
+
+const SECONDARY_REPLY = 'rounded-lg border border-border bg-background/80 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent';
 
 const EVENT_STYLES: Record<RozTaskEventKind, EventVisualStyle> = {
   question: {
@@ -284,11 +286,15 @@ export function RozTaskEventCard({
   const submitted = receipt?.id === event.id ? receipt.result : undefined;
   const result = stored ?? submitted ?? (event.answered ? { status: 'answered' as const } : undefined);
   const labelKey = event.kind === 'question' && result && result.status !== 'pending' && QUESTION_LABELS[result.status];
+  const archived = !!conversation?.thread?.archivedAt;
+  const pendingForm = event.kind === 'question' && !labelKey && !archived ? event.form : undefined;
+  const freeText = pendingForm?.purpose === 'clarify' && !pendingForm.choices?.items.length;
+  const discuss = !!pendingForm && !freeText;
   const style = labelKey ? {
     ...EVENT_STYLES.progress,
     icon: ['approved', 'answered', 'verified'].includes(result.status) ? CheckCircle2 : CircleMinus,
     labelKey,
-    replyButton: 'rounded-lg border border-border bg-background/80 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent',
+    replyButton: SECONDARY_REPLY,
   } : EVENT_STYLES[event.kind === 'system' ? 'progress' : event.kind];
   const KindIcon = style.icon;
 
@@ -363,7 +369,7 @@ export function RozTaskEventCard({
           </Link>
         )}
         <div className="ms-auto min-w-0 max-w-full"><TaskExecutionLabel provider={event.provider} model={event.model} /></div>
-        {(event.kind !== 'delivery' || !conversation || conversation.thread?.archivedAt) && <EventTime time={event.time} />}
+        {(event.kind !== 'delivery' || !conversation || archived) && <EventTime time={event.time} />}
         {collapsible && (
           <button type="button" aria-expanded={true} aria-label={t('roz:collapseProgress')}
             onClick={() => setDisclosure({ open: false, key: location.key })}
@@ -375,9 +381,9 @@ export function RozTaskEventCard({
       <EventBody key={event.id} event={event} targeted={targeted} />
       {(event.kind === 'delivery' || event.kind === 'question') && <ArtifactReader
         key={'reader:' + event.id} artifacts={event.artifacts} taskId={event.task}
-        showDiff={!!event.diffCandidate || (event.kind === 'delivery' && !!event.files?.length)}
+        showDiff={!!event.diffCandidate}
         deleted={event.deleted} onFileOpen={onFileOpen}
-        onFill={onReply && !conversation?.thread?.archivedAt && !event.deleted
+        onFill={onReply && !archived && !event.deleted
           ? markdown => onReply(event.id, event.title, markdown) : undefined} />}
       {Boolean(event.filesReported) && !event.files?.length && !event.artifacts.length && (
         <span data-quote-ignore="true" className="text-xs text-muted-foreground">{t('roz:noDeliveredFiles')}</span>
@@ -385,7 +391,7 @@ export function RozTaskEventCard({
       {event.files && event.files.length > 0 && (
         <DeliveredFiles key={'files:'+event.id} files={event.files} onFileOpen={onFileOpen} />
       )}
-      {!event.deleted && event.kind === 'delivery' && !conversation?.thread?.archivedAt && onNextStep && !!event.nextSteps?.length && (
+      {!event.deleted && event.kind === 'delivery' && !archived && onNextStep && !!event.nextSteps?.length && (
         <div data-quote-ignore="true" className="not-prose min-w-0 space-y-2" aria-busy={sendingStep}>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
             <span className="font-medium">{t('roz:nextSteps')}</span>
@@ -400,18 +406,20 @@ export function RozTaskEventCard({
           </div>
         </div>
       )}
-      {!event.deleted && event.kind === 'question' && (labelKey || !conversation?.thread?.archivedAt) &&
+      {!event.deleted && event.kind === 'question' && !freeText && (labelKey || !archived) &&
         <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh}
           resultLabel={labelKey ? t(labelKey) : undefined} replyBody={result?.body}
           onResolved={value => setReceipt({ id: event.id, result: value })} />}
-      {!event.deleted && (onReply || inspect || event.sessionId) && (
-        <div data-quote-ignore="true" className="roz-card-controls flex flex-nowrap items-center gap-2 border-t border-border/50 pt-2.5">
-          {onReply && <button
+      {!event.deleted && ((!archived && onReply) || inspect || event.sessionId) && (
+        <div data-quote-ignore="true" className={`roz-card-controls flex items-center gap-2 border-t border-border/50 pt-2.5 ${pendingForm ? 'flex-wrap' : 'flex-nowrap'}`}>
+          {!archived && onReply && <button
             type="button"
-            className={`transition-colors ${style.replyButton}`}
+            className={`transition-colors ${discuss ? SECONDARY_REPLY : style.replyButton}`}
             onClick={() => onReply(event.id, event.title)}
           >
-            {t('roz:reply')}
+            {discuss && <MessageSquareText aria-hidden="true" className="me-1 h-3.5 w-3.5 shrink-0" />}
+            {freeText && <Reply aria-hidden="true" className="me-1 h-3.5 w-3.5 shrink-0" />}
+            {t(discuss ? 'roz:quoteDiscuss' : 'roz:reply')}
           </button>}
           {inspect && <button type="button" aria-pressed={observed}
             className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium text-primary hover:bg-accent"
@@ -419,6 +427,9 @@ export function RozTaskEventCard({
           {event.sessionId && <Link className="rounded-lg border bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-accent" to={rozSessionLink(event.sessionId)}>
             {t(inspect ? 'roz:fullPage' : 'roz:openSession')}
           </Link>}
+          {pendingForm && onReply && <span className="roz-question-hint text-xs text-muted-foreground">
+            {t(discuss ? 'roz:quoteDiscussHint' : 'roz:replyComposerHint')}
+          </span>}
         </div>
       )}
     </div>

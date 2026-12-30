@@ -755,7 +755,7 @@ export type RozTaskEvent = {
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;
-  /** Deliveries require a managed worktree or changed commits here. The card also checks its own files. */
+  /** Delivery diff hint: managed worktree, recorded commit changes, or files in this task's checkout. */
   diffCandidate?: number;
   /** Only present on a still actionable final delivery in a writable thread. */
   nextSteps?: string[];

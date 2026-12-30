@@ -31,7 +31,7 @@ export function ChatChoices({ reply, target, choices, saved, save }: {
       setSending(false);
     }
   };
-  return <ChoiceForm instant choices={choices} text={draft.text} selected={draft.selected} busy={sending || reply.busy}
+  return <ChoiceForm variant="chat" choices={choices} text={draft.text} selected={draft.selected} busy={sending || reply.busy}
     onText={text => change({ ...draft, text })} onSelect={selected => change({ ...draft, selected })}
     onSend={ids => void send(ids)} error={error} />;
 }

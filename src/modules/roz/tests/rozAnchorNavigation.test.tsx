@@ -452,12 +452,12 @@ it.each([true, false])('refreshes a question behind the cursor after a text repl
   vi.mocked(api.roz.events).mockImplementation(async (after, options) => Response.json(
     !after ? [events[0], pending] : options?.through === 30 ? [answered] : []));
   await mount();
-  await screen.findByText(hasForm ? 'Approve draft' : 'Question 30');
+  await screen.findByText(hasForm ? 'Approve and continue' : 'Question 30');
   await act(async () => listeners.forEach(fn => fn({ kind: 'roz_task_event' })));
   await screen.findByText('From chat');
   expect(screen.getAllByText('Replied')).toHaveLength(2);
   expect(document.getElementById('roz-event-30')?.textContent).not.toContain('Needs your reply');
-  expect(screen.queryByText('Approve draft')).toBeNull();
+  expect(screen.queryByText('Approve and continue')).toBeNull();
 });
 
 async function receive(id: number, kind = 'progress') {

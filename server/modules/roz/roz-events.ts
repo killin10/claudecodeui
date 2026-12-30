@@ -1,3 +1,6 @@
+import { existsSync, realpathSync } from 'node:fs';
+import path from 'node:path';
+
 import { rozDb } from '@/modules/database/index.js';
 import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
@@ -129,6 +132,29 @@ function deliverySteps(json: string, revision: number) {
   }
 }
 
+// Find the checkout even when a task starts in a subdirectory. A .git file also
+// marks a linked worktree. Never spawn Git or compute a diff while reading the feed.
+function checkoutRoot(cwd: string) {
+  try {
+    for (let dir = realpathSync.native(cwd); ; dir = path.dirname(dir)) {
+      if (existsSync(path.join(dir, '.git'))) return dir;
+      if (dir === path.dirname(dir)) return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+function inCheckout(root: string, file: string) {
+  try {
+    const relative = path.relative(root, realpathSync.native(file));
+    return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  } catch {
+    // A missing or inaccessible preview must not break historical cards.
+    return false;
+  }
+}
+
 /** The native chat fetches events in id order and can catch up after a disconnect. Used by `roz.routes.ts`. */
 export function taskEvents(owner: number, after: number, threadId: string | null = null, through?: number): RozTaskEvent[] {
   const archived = threadId && rozDb.thread(owner,threadId).archivedAt;
@@ -157,7 +183,14 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     list.push(outputFileView(file));
     filesByEntry.set(file.timelineEntryId, list);
   }
-  return rows.map(({ interactionStatus, resolutionJson, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+  const roots = new Map<string, string | null>();
+  return rows.map(({ cwd, interactionStatus, resolutionJson, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+    const files = filesByEntry.get(row.id) ?? [];
+    if (row.kind === 'delivery' && !row.deleted && !row.diffCandidate && files.length && cwd && path.isAbsolute(cwd)) {
+      if (!roots.has(cwd)) roots.set(cwd, checkoutRoot(cwd));
+      const root = roots.get(cwd);
+      if (root && files.some(file => inCheckout(root, file.path))) row.diffCandidate = 1;
+    }
     const body = questionReply(resolutionJson);
     const nextSteps = !archived && nextStepsJson ? deliverySteps(nextStepsJson, revision) : undefined;
     const form = !archived && row.kind === 'question' && questionForm(formJson, row.run, revision, sourceRevision, gated);
@@ -173,7 +206,7 @@ export function taskEvents(owner: number, after: number, threadId: string | null
       ...(nextSteps?.length && { nextSteps }),
       ...((interactionStatus === 'answered' || interactionStatus === 'approved') && { answered: true }),
       artifacts: ['question', 'delivery'].includes(row.kind) ? (artifactsByEntry.get(row.id) ?? []) : [],
-      files: filesByEntry.get(row.id) ?? [],
+      files,
     };
   });
 }

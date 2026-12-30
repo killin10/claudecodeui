@@ -427,7 +427,8 @@ it('reads all archive pages in order without binding and restores only on reques
   const delivery = { id: 8, task: 't', title: 'Work', kind: 'delivery', body: 'Last report', time: 8, artifacts: [], nextSteps: ['Do not send'] };
   vi.spyOn(api.roz, 'threadHistory').mockImplementation(async (_, before) => Response.json(before
     ? { before: null, entries: [{ ...delivery, id: 2, body: 'First report' },
-      { ...delivery, id: 3, kind: 'question', body: 'Continue?', interaction: { status: 'approved', body: 'Archive note' } }] }
+      { ...delivery, id: 3, kind: 'question', body: 'Continue?', interaction: { status: 'approved', body: 'Archive note' } },
+      { ...delivery, id: 4, kind: 'question', body: 'Old draft', form: { purpose: 'draft', revision: 1, questionId: 'q' } }] }
     : { before: 6, entries: [{ id: 6, role: 'user', body: 'Please revise' }, delivery] }));
   const restore = vi.spyOn(api.roz, 'restoreThread').mockResolvedValue(Response.json(thread));
   mount(url);
@@ -439,6 +440,9 @@ it('reads all archive pages in order without binding and restores only on reques
   expect(scroll?.textContent).toMatch(/Final summary.*Source excerpt.*First report.*Archive note.*Please revise.*Last report/);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('button', { name: /reply/i })).toBeNull();
+  expect(screen.getByText('Old draft')).toBeTruthy();
+  expect(screen.queryByText('Quote to discuss')).toBeNull();
+  expect(screen.queryByText('Approve and continue')).toBeNull();
   expect(screen.queryByText('Do not send')).toBeNull();
   expect(api.roz.openSession).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));

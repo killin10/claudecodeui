@@ -1,3 +1,4 @@
+import { Send } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +7,7 @@ import type { RozChoices } from '@shared/roz';
 
 type Props = {
   choices?: RozChoices;
-  instant?: boolean;
+  variant: 'chat' | 'draft' | 'clarify';
   selected: string[];
   text: string;
   busy: boolean;
@@ -14,7 +15,6 @@ type Props = {
   onSelect: (ids: string[]) => void;
   onText: (value: string) => void;
   onSend: (ids: string[]) => void;
-  sendLabel?: string;
   children?: ReactNode;
 };
 
@@ -29,13 +29,15 @@ export function TextReplyButton({ children, onClick, disabled, label, className 
 }
 
 /** Controlled plain-text answers for Roz conversations and task questions. The host owns every action. */
-export function ChoiceForm({ choices, instant, selected, text, busy, error, onSelect, onText, onSend, sendLabel, children }: Props) {
+export function ChoiceForm({ choices, variant, selected, text, busy, error, onSelect, onText, onSend, children }: Props) {
   const { t } = useTranslation('roz');
   const group = useId();
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (error) alert.current?.focus(); }, [error]);
   const multiple = choices?.mode === 'multiple';
-  const direct = !multiple && instant;
+  const direct = !multiple && variant === 'chat';
+  const clarify = variant === 'clarify';
+  const placeholder = t(clarify ? 'choiceOptional' : variant === 'draft' ? 'choiceChanges' : 'choiceDetails');
   const empty = !selected.length && !text.trim();
   const submit = () => { if (!empty && !busy) onSend(selected); };
 
@@ -61,8 +63,8 @@ export function ChoiceForm({ choices, instant, selected, text, busy, error, onSe
       {selected.length > 0 && <button type="button" className="text-xs text-primary underline" onClick={() => onSelect([])}>
         {t('choiceClear')}
       </button>}
-      <textarea aria-label={t('choiceDetails')} placeholder={t('choiceDetails')} value={text} maxLength={2000} rows={2}
-        className="block w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base sm:text-sm"
+      <textarea aria-label={placeholder} placeholder={placeholder} value={text} maxLength={2000} rows={2}
+        className={`block w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base sm:text-sm ${variant === 'chat' ? '' : 'roz-question-note'}`}
         onChange={e => onText(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
@@ -72,8 +74,12 @@ export function ChoiceForm({ choices, instant, selected, text, busy, error, onSe
         }} />
       <div className="flex flex-nowrap items-center gap-2">
         <button type="submit" disabled={empty}
-          className="min-h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-1 text-xs font-medium hover:bg-accent disabled:opacity-50 sm:text-sm">
-          {sendLabel ?? t('choiceSend')}
+          className={'inline-flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border px-1 text-xs font-medium sm:text-sm ' +
+            (clarify
+              ? 'border-transparent bg-primary text-primary-foreground shadow-sm enabled:hover:bg-primary/90 disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none'
+              : 'border-border bg-background hover:bg-accent disabled:opacity-50')}>
+          {clarify && <Send aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+          {t(clarify ? 'choiceSubmit' : variant === 'draft' ? 'choiceFeedback' : 'choiceSend')}
         </button>
         {children}
       </div>

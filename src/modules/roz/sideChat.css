@@ -114,7 +114,14 @@
   background: hsl(var(--primary) / .1);
   border-color: currentColor;
 }
-.roz-page .roz-card-controls > * {
+.roz-page textarea.roz-question-note::placeholder {
+  color: hsl(var(--muted-foreground)) !important;
+  -webkit-text-fill-color: currentColor;
+}
+.roz-page .roz-question-hint {
+  margin-inline-start: auto;
+}
+.roz-page .roz-card-controls > :not(.roz-question-hint) {
   min-height: 32px;
   display: inline-flex;
   align-items: center;
@@ -131,7 +138,12 @@
   .roz-page .roz-card-controls {
     gap: 4px;
   }
-  .roz-page .roz-card-controls > * {
+  .roz-page .roz-question-hint {
+    width: 100%;
+    margin-inline-start: 0;
+    font-size: 11px;
+  }
+  .roz-page .roz-card-controls > :not(.roz-question-hint) {
     min-width: 0;
     overflow-wrap: anywhere;
     text-align: center;
