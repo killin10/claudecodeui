@@ -19,6 +19,12 @@ export function followupSourceId(search: string): number | null {
   return raw && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
 }
 
+/** A random history-state token addresses one draft, never the latest draft in another tab. */
+export function reviewHandoffKey(owner: string, threadId: string | null | undefined, token: unknown) {
+  return owner && typeof token === 'string' && /^[a-f0-9]{32}$/.test(token)
+    ? `roz:feedback:${owner}:${threadId ?? 'main'}:${token}` : '';
+}
+
 /** Builds the DOM anchor id for one Roz task event card. */
 export function rozEventAnchorId(id: number | string): string {
   return `${ROZ_EVENT_PREFIX}${id}`;

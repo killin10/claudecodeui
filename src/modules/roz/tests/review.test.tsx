@@ -1,16 +1,18 @@
 import { fireEvent, render, within } from '@testing-library/react';
 import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
 import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
+import { RozReviewPage } from '@/modules/roz/RozReviewPage';
 import { NeedsInput } from '@/modules/roz/NeedsInput';
 import { RozTaskEventCard, replaceRozTaskReplyPrefix } from '@/modules/roz/RozTaskEventCard';
 import { api } from '@/shared/api';
 import type { RozTaskEvent } from '@shared/roz';
 
+vi.mock('@/modules/auth', () => ({ useAuth: () => ({ user: { id: 7 } }) }));
 vi.mock('@/modules/command-palette', () => ({ usePaletteOps: () => ({}) }));
 const zh = i18n.cloneInstance();
 const event: RozTaskEvent = { id: 51, kind: 'delivery', task: 'task', title: 'Task', body: 'Done', time: 1, run: 'r',
@@ -118,6 +120,13 @@ it('expands the workspace in place, preserves drafts and the selected patch, and
   fireEvent.click(view.getByTitle('全页展开'));
   fireEvent.click(view.getByText('代码改动'));
   fireEvent.click(await view.findByTitle('b.ts'));
+  const split = view.getByTitle('b.ts').closest('.roz-review-expanded .roz-diff-body')!;
+  expect(split.querySelector(':scope > .roz-diff-files')).toBeTruthy();
+  expect(split.querySelector(':scope > .roz-diff-patch')?.textContent).toContain('second');
+  const link = view.getByRole('link', { name: '新标签页打开' });
+  expect(link.getAttribute('href')).toBe('/roz/tasks/task/review?tab=diff&artifactId=doc&file=b.ts');
+  expect(link.getAttribute('target')).toBe('_blank');
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer');
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(view.getByRole('dialog').getAttribute('aria-modal')).toBe('false');
   expect(view.getByTitle('b.ts').getAttribute('aria-pressed')).toBe('true');
@@ -290,6 +299,87 @@ it('shows a cleaned worktree without line controls', async () => {
   fireEvent.click(view.getByText('查看代码改动'));
   await view.findByText('Worktree 已清理');
   expect(view.queryByLabelText(/添加批注/)).toBeNull();
+});
+
+function reviewRoute(query: string) {
+  function Location() {
+    const { pathname, search, state } = useLocation();
+    return <output data-testid="location">{pathname + search + (state?.reviewToken ?? '')}</output>;
+  }
+  return render(<I18nextProvider i18n={zh}><MemoryRouter initialEntries={['/roz/tasks/task/review?' + query]}>
+    <Location /><Routes>
+      <Route path="/roz/tasks/:taskId/review" element={<RozReviewPage />} />
+      <Route path="/roz" element={<div>chat</div>} />
+    </Routes>
+  </MemoryRouter></I18nextProvider>);
+}
+
+it('restores the exact review URL, synchronizes saved notes and hands off only on request', async () => {
+  vi.mocked(api.roz.taskDetail).mockImplementation(async () => Response.json({
+    task: { id: 'task', title: 'Task', cwd: '/repo', originThreadId: 'side' },
+    artifacts: [{ id: 'new', title: 'New', body: 'not this' }, { ...event.artifacts[0], body }],
+  }));
+  vi.spyOn(api.roz, 'presence').mockImplementation(async () => Response.json({ threads: [{ threadId: 'side' }] }));
+  const diff = vi.spyOn(api.roz, 'taskDiff').mockImplementation(async () => Response.json({ status: 'ok', files: [
+    { path: 'a', patch: '', added: 0, removed: 0 },
+    { path: 'b.ts', patch: '@@ -0,0 +2 @@\n+second', added: 1, removed: 0 },
+  ] }));
+  const view = reviewRoute('tab=diff&scope=last_commit&file=b.ts');
+  expect((await view.findByText('second')).closest('.roz-review-expanded .roz-diff-patch')).toBeTruthy();
+  expect(diff).toHaveBeenCalledWith('task', expect.objectContaining({ scope: 'last_commit' }));
+  fireEvent.click(view.getByLabelText('添加批注 · +2'));
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: 'rename' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  const key = 'roz:notes:v1:7:task';
+  const saved = localStorage.getItem(key)!;
+  expect(saved).toContain('rename');
+  expect(within(view.getByTitle('b.ts')).getByLabelText('已暂存 1 条批注')).toBeTruthy();
+  localStorage.removeItem(key);
+  fireEvent(window, new StorageEvent('storage', { key }));
+  expect(view.queryByText('rename')).toBeNull();
+  localStorage.setItem(key, saved);
+  fireEvent(window, new StorageEvent('storage', { key, newValue: saved }));
+  expect(view.getByText('rename')).toBeTruthy();
+  fireEvent.click(view.getByTitle('Design'));
+  expect(view.getByTestId('location').textContent).toMatch(/tab=artifact.*artifactId=doc/);
+  expect(view.getByText('内容')).toBeTruthy();
+  const query = view.getByTestId('location').textContent!.split('?')[1];
+  view.unmount();
+  const again = reviewRoute(query);
+  await again.findByText('内容');
+  fireEvent.click(again.getByText('预览并填入回复框'));
+  expect(again.getByText('复制反馈 Markdown')).toBeTruthy();
+  expect(again.queryByText('chat')).toBeNull();
+  fireEvent.click(again.getByText('带回原对话填入回复框'));
+  expect(again.getByTestId('location').textContent).toMatch(/^\/roz\?thread=side[a-f0-9]{32}$/);
+  expect(reply).not.toHaveBeenCalled();
+});
+
+it('pins the default artifact version for bookmarks and keeps an archived origin read-only', async () => {
+  vi.mocked(api.roz.taskDetail).mockImplementation(async () => Response.json({
+    task: { id: 'task', title: 'Archived', cwd: '/repo', originThreadId: 'closed' },
+    artifacts: [{ ...event.artifacts[0], body }],
+  }));
+  vi.spyOn(api.roz, 'presence').mockResolvedValue(Response.json({ threads: [] }));
+  const view = reviewRoute('tab=artifact');
+  await view.findByText('内容');
+  expect(view.getByTestId('location').textContent).toContain('artifactId=doc');
+  fireEvent.click(view.getAllByLabelText('添加批注')[1]);
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: 'draft' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  expect(view.getByText('复制反馈 Markdown')).toBeTruthy();
+  expect(view.getByText('此对话只读').hasAttribute('disabled')).toBe(true);
+  expect(view.queryByText('带回原对话填入回复框')).toBeNull();
+});
+
+it('rejects unavailable tasks before loading any patch or draft', async () => {
+  vi.mocked(api.roz.taskDetail).mockResolvedValue(Response.json({}, { status: 403 }));
+  const diff = vi.spyOn(api.roz, 'taskDiff');
+  const view = reviewRoute('tab=diff');
+  await view.findByRole('alert');
+  expect(diff).not.toHaveBeenCalled();
+  expect(view.queryByText(/已暂存/)).toBeNull();
 });
 
 it('hides empty needs, cycles in priority order and jumps to the owning conversation', () => {

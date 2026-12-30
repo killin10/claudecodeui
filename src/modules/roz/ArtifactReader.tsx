@@ -1,9 +1,12 @@
-import { Check, Copy, FilePenLine, FileText, GitCompareArrows, Maximize2, Minimize2, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, FilePenLine, FileText, GitCompareArrows, Maximize2, Minimize2, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 
 import { useRozWorkspace } from '@/modules/roz/context/RozWorkspaceContext';
+import { useReviewScroll } from '@/modules/roz/hooks/useReviewScroll';
 import { ReviewNotes } from '@/modules/roz/ReviewNotes';
 import { TaskDiffDrawer } from '@/modules/roz/TaskDiffDrawer';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
@@ -19,24 +22,25 @@ type ReaderProps = {
   deleted?: number;
   showDiff?: boolean;
   diffOnly?: boolean;
-  onFileOpen?: (path: string) => void;
-  onFill?: (markdown: string) => void;
+  onFileOpen?: (path: string, line?: number | null) => void;
+  onFill?: (markdown: string) => void | boolean;
 };
 
-const EXPANDED_PANEL = 'roz-review-expanded inset-0 m-auto h-dvh w-full md:h-[94dvh] md:w-[min(96vw,90rem)]';
+const EXPANDED_PANEL = 'roz-review-expanded inset-0 m-auto h-dvh w-full md:h-[94dvh] md:w-[96vw]';
 const action = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg p-2.5 text-sm hover:bg-accent disabled:opacity-50';
 const tab = 'flex shrink-0 items-center gap-1 border-b-2 border-transparent px-2 py-4 text-sm text-muted-foreground aria-pressed:border-primary aria-pressed:text-primary';
 
-function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps & {
-  artifact: ReaderProps['artifacts'][number]; close: () => void;
+function Document({ artifact, taskId, deleted, onFileOpen, close, content }: ReaderProps & {
+  artifact: ReaderProps['artifacts'][number]; close?: () => void; content?: string;
 }) {
   const { t } = useTranslation('roz');
   // Undefined is pending, null means this immutable version is unavailable.
-  const [body, setBody] = useState<string | null>();
+  const [body, setBody] = useState<string | null | undefined>(content);
+  const pane = useReviewScroll<HTMLElement>(content === undefined ? undefined : [taskId, artifact.id]);
   // Give feedback for both the Clipboard API and its plain-HTTP fallback.
   const [copied, setCopied] = useState<boolean>();
   useEffect(() => {
-    if (deleted) return;
+    if (deleted || content !== undefined) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
@@ -50,10 +54,10 @@ function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps 
     }
     void load();
     return () => controller.abort();
-  }, [taskId, artifact.id, deleted]);
+  }, [taskId, artifact.id, deleted, content]);
 
   const { path } = artifact;
-  return <article className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pb-10 pl-9 pr-4 pt-3 md:pl-14 md:pr-8">
+  return <article ref={pane} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pb-10 pl-9 pr-4 pt-3 md:pl-14 md:pr-8">
     <div className="roz-artifact-document mx-auto w-full max-w-[52rem]">
       <div className="mb-4 flex items-center gap-1 text-xs text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">Artifact {artifact.version != null && `· v${artifact.version}`}</span>
@@ -63,7 +67,7 @@ function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps 
           {copied ? <Check size={16} /> : <Copy size={16} />}<span className="hidden md:inline">{t('copyArtifact')}</span>
         </button>
         {path && onFileOpen && <button type="button" className={action} title={t('openInEditor')} aria-label={t('openInEditor')}
-          onClick={() => { close(); onFileOpen(path); }}>
+          onClick={() => { close?.(); onFileOpen(path); }}>
           <FilePenLine size={16} /><span className="hidden md:inline">{t('openInEditor')}</span>
         </button>}
       </div>
@@ -72,7 +76,7 @@ function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps 
       </p>}
       {deleted || body === null ? <p role="alert">{t(deleted ? 'deletedTask' : 'artifactError')}</p>
         : body === undefined ? <p role="status">{t('common:status.loading')}</p>
-        : <TaskMarkdown onNavigate={close} review={{ id: artifact.id, title: artifact.title + (artifact.version == null ? '' : ` v${artifact.version}`) }}>{body}</TaskMarkdown>}
+        : <TaskMarkdown openFile={close ? undefined : onFileOpen} onNavigate={close} review={{ id: artifact.id, title: artifact.title + (artifact.version == null ? '' : ` v${artifact.version}`) }}>{body}</TaskMarkdown>}
     </div>
   </article>;
 }
@@ -80,7 +84,10 @@ function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps 
 // Widening a table can clamp scrollLeft, even to zero. Restore only if the reader hasn't scrolled since.
 const clippedColumns = new WeakMap<Element, { before: number; after: number }>();
 
-function captureReadingPosition(pane: Element) {
+function captureReadingPosition(root: Element) {
+  const patch = root.querySelector('.roz-diff-patch');
+  const scroller = () => patch && getComputedStyle(patch).overflowY === 'auto' ? patch : root;
+  const pane = scroller();
   const columns = Array.from(pane.querySelectorAll('.overflow-x-auto'), el => ({ el, left: el.scrollLeft }));
   // Anchor to content rather than pixels because earlier paragraphs or patch lines may rewrap.
   const top = pane.getBoundingClientRect().top;
@@ -88,7 +95,8 @@ function captureReadingPosition(pane: Element) {
   const anchor = pane.scrollTop ? Array.from(blocks).find(block => block.getBoundingClientRect().bottom > top) : null;
   const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
   return () => {
-    if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top - offset;
+    const target = scroller();
+    if (anchor) target.scrollTop += anchor.getBoundingClientRect().top - target.getBoundingClientRect().top - offset;
     for (const { el, left } of columns) {
       const clipped = clippedColumns.get(el);
       if (clipped?.after === left) el.scrollLeft = clipped.before;
@@ -98,14 +106,68 @@ function captureReadingPosition(pane: Element) {
   };
 }
 
+function initialView(id: string) {
+  return new URLSearchParams(id ? { tab: 'artifact', artifactId: id } : { tab: 'diff' });
+}
+
+/** The Roz drawer and standalone route use the same tabs, immutable document, patch and note tray. */
+export function ReviewSurface(props: ReaderProps & {
+  params: URLSearchParams; change: (next: URLSearchParams) => void; detail?: RozDetail;
+  header?: Ref<HTMLElement>; actions?: ReactNode; close?: () => void;
+}) {
+  const { t } = useTranslation('roz');
+  const { taskId, params, change, artifacts, showDiff, deleted, detail, header, actions, close, onFill } = props;
+  const diff = showDiff && !deleted;
+  const viewingDiff = diff && (params.get('tab') === 'diff' || (!artifacts.length && !params.has('artifactId')));
+  const selected = params.get('artifactId') ?? artifacts[0]?.id;
+  const artifact = !viewingDiff && artifacts.find(item => item.id === selected);
+  const lastCommit = params.get('scope') === 'last_commit';
+  function select(id: string) {
+    const next = new URLSearchParams(params);
+    next.set('tab', id ? 'artifact' : 'diff');
+    if (id) next.set('artifactId', id);
+    change(next);
+  }
+  return <ReviewNotes key={taskId} taskId={taskId} standalone={!!detail} onFill={onFill}>{(editing, counts) => <>
+    <header ref={header} className="flex shrink-0 items-center gap-2 border-b bg-muted/25 px-2 pt-[env(safe-area-inset-top)] md:px-4">
+      <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+        {artifacts.map(item => <button type="button" key={item.id} className={tab} disabled={editing} aria-pressed={!!artifact && artifact.id === item.id} onClick={() => select(item.id)}>
+          <FileText size={16} /><span className="max-w-48 truncate" title={item.title}>
+            {detail && t('reviewPlan') + ' · '}{item.title}{detail && item.version != null && ' v' + item.version}
+          </span>
+        </button>)}
+        {diff && <button type="button" disabled={editing} className={tab} aria-pressed={!!viewingDiff} onClick={() => select('')}>
+          <GitCompareArrows size={16} />{t('codeChanges')}
+        </button>}
+      </nav>
+      {!detail && !deleted && <Link className={action} target="_blank" rel="noopener noreferrer"
+        title={t('openReviewTab')} aria-label={t('openReviewTab')} to={'/roz/tasks/' + encodeURIComponent(taskId) + '/review?' + params}>
+        <ExternalLink size={18} />
+      </Link>}
+      {actions}
+    </header>
+    {artifact ? <Document {...props} key={artifact.id} artifact={artifact} close={close}
+      content={detail?.artifacts.find(row => row.id === artifact.id)?.body} />
+      : viewingDiff ? <TaskDiffDrawer key={String(lastCommit)} taskId={taskId} editing={editing} standalone={!!detail}
+        counts={counts} lastCommit={lastCommit} path={params.get('file')} onSelect={(scope, path) => {
+          const next = new URLSearchParams(params);
+          next.set('tab', 'diff');
+          if (scope) next.set('scope', 'last_commit'); else next.delete('scope');
+          if (path) next.set('file', path); else next.delete('file');
+          change(next);
+        }} /> : <p role="alert" className="flex-1 p-4">{t('artifactError')}</p>}
+  </>}</ReviewNotes>;
+}
+
 /** Event cards and task details share the same review surface. On wide chats the existing workspace hosts a live split. */
 export function ArtifactReader(props: ReaderProps) {
-  const { taskId, artifacts, deleted, showDiff, diffOnly, onFill } = props;
+  const { artifacts, deleted, showDiff, diffOnly, onFill } = props;
   const { t } = useTranslation('roz');
   const id = useId();
   const review = useRozWorkspace()?.review;
   // Each card remembers which artifact or diff tab its entry opened.
-  const [selected, select] = useState('');
+  const [params, change] = useState(() => initialView(''));
+  const selected = params.get('tab') === 'artifact' ? params.get('artifactId') : '';
   // A previous split selection must not reopen as a modal on resize or navigation.
   const [modal, setModal] = useState(false);
   // Resize the existing reader instead of moving its portal and remounting the editor and patch.
@@ -132,7 +194,7 @@ export function ArtifactReader(props: ReaderProps) {
     const editor = (review?.slot ?? document).querySelector<HTMLTextAreaElement>('[data-roz-editor]');
     if (editor) { editor.focus(); return; }
     if (!open) setExpanded(false);
-    select(key);
+    change(initialView(key));
     if (review) review.select(id);
     else setModal(true);
   }
@@ -160,28 +222,14 @@ export function ArtifactReader(props: ReaderProps) {
     return () => document.removeEventListener('keydown', escape);
   }, [open, review, expanded]);
   if (!diff && !artifacts.length) return null;
-  const content = open && <ReviewNotes key={taskId} taskId={taskId} onFill={onFill && (markdown => {
-    close();
-    onFill(markdown);
-  })}>{editing => <>
-    <header ref={header} className="flex shrink-0 items-center gap-2 border-b bg-muted/25 px-2 pt-[env(safe-area-inset-top)] md:px-4">
-      <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-        {artifacts.map(item => <button type="button" key={item.id} className={tab} disabled={editing} aria-pressed={selected === item.id} onClick={() => select(item.id)}>
-          <FileText size={16} /><span className="max-w-48 truncate" title={item.title}>{item.title}</span>
-        </button>)}
-        {diff && <button type="button" disabled={editing} className={tab} aria-pressed={!artifact} onClick={() => select('')}>
-          <GitCompareArrows size={16} />{t('codeChanges')}
-        </button>}
-      </nav>
+  const content = open && <ReviewSurface {...props} params={params} change={change} header={header} close={close}
+    onFill={onFill && (markdown => { close(); onFill(markdown); })} actions={<>
       <button type="button" className={action} title={toggleLabel} aria-label={toggleLabel} aria-expanded={expanded}
         onClick={() => resize(!expanded)}>
         {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
       </button>
       <button type="button" className={action} aria-label={t('common:buttons.close')} onClick={close}><X size={19} /></button>
-    </header>
-    {artifact ? <Document {...props} key={artifact.id} artifact={artifact} close={close} />
-      : diff && <TaskDiffDrawer key={taskId} taskId={taskId} editing={editing} />}
-  </>}</ReviewNotes>;
+    </>} />;
   return <div data-quote-ignore="true" className="min-w-0 space-y-1.5 text-sm">
     {!diffOnly && artifacts.map(({ id: key, title, version, path }) => <div key={key} className="flex min-w-0 items-center rounded-lg border border-border/60 bg-background/70">
       <button type="button" title={path ?? title} aria-pressed={open && selected === key} onClick={() => show(key)}

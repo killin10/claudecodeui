@@ -114,6 +114,44 @@
   @apply my-1.5 max-h-28 overflow-auto whitespace-pre-wrap border-s-2 border-primary bg-background/70 px-2 py-1.5 text-[13px] text-muted-foreground;
 }
 
+.roz-diff-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+/* The drawer can be narrow on a large display. Only promote a full review surface. */
+@media (min-width: 1024px) {
+  .roz-review-expanded .roz-diff {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .roz-review-expanded .roz-diff-body {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: 292px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .roz-review-expanded .roz-diff-files {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .roz-review-expanded .roz-diff-list {
+    max-height: none;
+    flex: 1;
+  }
+
+  .roz-review-expanded .roz-diff-patch {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 .roz-diff-line {
   display: grid;
   grid-template-columns: 26px 4ch 4ch 3ch minmax(0, 1fr);

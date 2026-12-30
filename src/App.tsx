@@ -9,6 +9,7 @@ import { AuthProvider, ProtectedRoute } from '@/modules/auth';
 import { TaskMasterProvider,TasksSettingsProvider } from '@/modules/task-master';
 import { WebSocketProvider } from '@/shared/context/WebSocketContext';
 import { PluginsProvider } from '@/modules/plugins';
+import { RozReviewPage } from '@/modules/roz';
 import { ProjectWorkspaceRoute } from '@/modules/project-workspace';
 import { i18n } from '@/modules/i18n';
 
@@ -121,6 +122,7 @@ function WorkspaceRouter() {
     const instance = createBrowserRouter(createRoutesFromElements(
       <>
         <Route path="/assistant/*" element={<LegacyRozRedirect />} />
+        <Route path="/roz/tasks/:taskId/review" element={<RozReviewPage />} />
         <Route path="/roz/*" element={<ProjectWorkspaceRoute />} />
         <Route path="/" element={<Navigate replace to="/roz" />} />
         <Route path={PROJECT_DRAFT_PATH} element={<ProjectWorkspaceRoute />} />

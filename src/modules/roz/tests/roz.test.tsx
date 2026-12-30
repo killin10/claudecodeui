@@ -1596,6 +1596,43 @@ describe('roz UI', () => {
     }
   });
 
+  it('only applies the scoped review handoff to the draft and consumes it after application', async () => {
+    rozApi.settings.mockImplementation(async () => Response.json({}));
+    rozApi.tasks.mockImplementation(async () => Response.json([]));
+    rozApi.events.mockImplementation(async () => Response.json([]));
+    const token = 'a'.repeat(32);
+    const key = 'roz:feedback:7:main:' + token;
+    localStorage.setItem(key, JSON.stringify({ id: 'task-1', title: 'Review', feedback: 'change this', time: Date.now() }));
+    let host: ChatHostExtension | undefined;
+    function Probe() {
+      const extension = useContext(ChatHostExtensionContext);
+      useEffect(() => { host = extension; }, [extension]);
+      return null;
+    }
+    const screen = (owner: string, threadId?: string) => <MemoryRouter initialEntries={[{ pathname: '/roz', state: { reviewToken: token } }]}>
+      <RozPresenceContext.Provider value={{ owner, mainSessionRunning: false, unread: false }}>
+        <RozPage sessionState={{ threadId, sessionId: 'fixture', ready: true, hasSession: true, error: '', retry: vi.fn(),
+          execution: { provider: 'codex', model: 'gpt-5', effort: '', permissionMode: 'default', updateDefaults: vi.fn() } }}>
+          <Probe />
+        </RozPage>
+      </RozPresenceContext.Provider>
+    </MemoryRouter>;
+    const other = render(screen('8'));
+    expect(host?.pendingComposerTransform).toBeNull();
+    other.unmount();
+    const side = render(screen('7', 'side'));
+    expect(host?.pendingComposerTransform).toBeNull();
+    side.unmount();
+    render(screen('7'));
+    await waitFor(() => expect(host?.pendingComposerTransform).toBeTruthy());
+    const transform = host!.pendingComposerTransform!;
+    expect(transform.apply('draft')).toBe('[Review](/roz/tasks/task-1)\n\ndraft\n\nchange this');
+    act(() => host!.onComposerTransformApplied!(transform.id));
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(host?.pendingComposerTransform).toBeNull();
+    expect(rozApi.taskCommand).not.toHaveBeenCalled();
+  });
+
   it('RozPage exposes generic hostEvent timeline items and syncs React Router hash on transform apply', async () => {
     const taskEvent: RozTaskEvent = {
       id: 77,

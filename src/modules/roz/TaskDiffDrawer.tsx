@@ -1,7 +1,8 @@
-import { FileCode2, FolderGit2, GitBranch } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { FileCode2, FolderGit2, GitBranch, MessageSquareText } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useReviewScroll } from '@/modules/roz/hooks/useReviewScroll';
 import { ReviewLine } from '@/modules/roz/ReviewNotes';
 import { api, readApiJson } from '@/shared/api';
 import type { RozTaskDiff } from '@shared/roz';
@@ -38,14 +39,33 @@ function Patch({ file }: { file: RozTaskDiff['files'][number] }) {
 }
 
 /** ArtifactReader loads only the selected task's checkout and releases pending requests on close. */
-export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: boolean }) {
+export function TaskDiffDrawer({ taskId, editing, standalone, lastCommit, path, counts, onSelect }: {
+  taskId: string; editing: boolean; standalone: boolean; lastCommit: boolean; path: string | null;
+  counts: ReadonlyMap<string, number>;
+  onSelect: (lastCommit: boolean, path?: string) => void;
+}) {
   const { t } = useTranslation('roz');
-  // Only an explicit click should replace a task's checkout with the repository's latest commit.
-  const [lastCommit, setLastCommit] = useState(false);
   // Undefined is loading. A failed read never reuses another task's patch.
   const [diff, setDiff] = useState<RozTaskDiff | null>();
-  // Only render one file at once, even when the task touches hundreds of paths.
-  const [index, select] = useState(0);
+  const file = diff?.files.find(row => row.path === path) ?? diff?.files[0];
+  const root = useReviewScroll<HTMLDivElement>(standalone && file
+    ? [taskId, lastCommit ? 'last_commit' : 'workspace', file.path] : undefined);
+  // Keep the default file stable across refreshes even when the checkout gains earlier paths.
+  useEffect(() => {
+    if (standalone && file && !path) onSelect(lastCommit, file.path);
+  }, [standalone, file, path, lastCommit, onSelect]);
+  const selected = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = selected.current;
+    const list = button?.parentElement;
+    if (!button || !list) return;
+    const top = button.offsetTop - list.scrollTop;
+    if (top < 0 || top + button.offsetHeight > list.clientHeight) list.scrollTop = button.offsetTop;
+    if (!standalone && root.current) {
+      const patch = root.current.querySelector('.roz-diff-patch');
+      if (patch) patch.scrollTop = 0;
+    }
+  }, [file, root, standalone]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -53,11 +73,8 @@ export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: b
       .then(data => { if (!signal.aborted) setDiff(data); }).catch(() => { if (!signal.aborted) setDiff(null); });
     return () => controller.abort();
   }, [taskId, lastCommit]);
-  const switchButton = <button type="button" disabled={editing} onClick={() => {
-    setDiff(undefined);
-    select(0);
-    setLastCommit(!lastCommit);
-  }} className="rounded-md border px-3 py-1.5 font-medium text-primary hover:bg-accent disabled:opacity-50">
+  const switchButton = <button type="button" disabled={editing} onClick={() => onSelect(!lastCommit)}
+    className="rounded-md border px-3 py-1.5 font-medium text-primary hover:bg-accent disabled:opacity-50">
     {lastCommit ? t('diffBack') : t('diffShowLast')}
   </button>;
   if (!diff) return <div className="flex-1 space-y-3 p-5 text-xs">
@@ -67,9 +84,8 @@ export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: b
   const { files, repo, branch, worktree, base, baseline, head, mode, status } = diff;
   const range = status === 'ok' && mode && mode !== 'workspace' && base && head;
   const clean = mode === 'workspace' && head && base === head;
-  const file = files[index];
   const totals = files.reduce((sum, row) => ({ added: sum.added + row.added, removed: sum.removed + row.removed }), { added: 0, removed: 0 });
-  return <div className="min-h-0 flex-1 overflow-auto overscroll-contain text-xs leading-relaxed" dir="ltr">
+  return <div ref={root} className="roz-diff min-h-0 flex-1 overflow-auto overscroll-contain text-xs leading-relaxed" dir="ltr">
     <div className="space-y-1.5 break-all border-b p-4 sm:px-6">
       <h3 className="flex flex-wrap items-center gap-2 font-semibold"><FolderGit2 size={16} />{repo}
         {branch && <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-1"><GitBranch size={14} />{branch}</span>}
@@ -87,24 +103,30 @@ export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: b
         {t(status === 'no_parent' ? 'diffNoParent' : status === 'worktree_cleaned' ? 'worktreeRemoved' : status === 'not_git_repo' ? 'notGit' : 'diffUnavailable')}
       </p>}
     </div>
-    <div className="mx-auto max-w-[70rem] space-y-3 p-3 sm:p-5">
-      {diff.truncated && <p className="text-amber-800 dark:text-amber-300">{t('partialDiff')}</p>}
+    {diff.truncated && <p className="px-4 pt-2 text-amber-800 dark:text-amber-300">{t('partialDiff')}</p>}
+    <div className={file ? 'roz-diff-body' : 'space-y-3 p-4'}>
       {status === 'ok' && !file && !diff.truncated && (clean ? <>
         <p role="status">{t('diffClean', { sha: head.slice(0, 7) })}</p>
         {switchButton}
       </> : <p>{t('noDiff')}</p>)}
       {file && <>
-        <div className="overflow-hidden rounded-lg border">
+        <div className="roz-diff-files overflow-hidden rounded-lg border">
           <div className="flex gap-3 bg-muted/50 px-3 py-2 font-medium">{t('changedFilesCount', { count: files.length })}<Stats {...totals} /></div>
-          <div className="max-h-[25dvh] overflow-auto">
-            {files.map((row, i) => <button type="button" key={i} disabled={editing} aria-pressed={index === i} title={row.path} onClick={() => select(i)}
+          <div className="roz-diff-list relative max-h-[25dvh] overflow-auto overscroll-contain">
+            {files.map(row => <button type="button" key={row.path} ref={row === file ? selected : undefined}
+              disabled={editing} aria-pressed={row === file} title={row.path} onClick={() => onSelect(lastCommit, row.path)}
               className="flex w-full items-center gap-2 border-s-[3px] border-transparent px-3 py-1.5 hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary">
               <FileCode2 size={14} /><span className="flex-1 truncate text-left font-mono">{row.path}</span>
-              {row.binary ? t('binaryFile') : row.truncated ? t('partialDiff') : <Stats {...row} />}
+              {counts.has(row.path) && <span className="inline-flex items-center gap-1 text-primary"
+                aria-label={t('noteCount', { count: counts.get(row.path) })}>
+                <MessageSquareText size={13} />{counts.get(row.path)}
+              </span>}
+              {row.truncated && <span className="text-amber-800 dark:text-amber-300" title={t('partialDiff')}>…</span>}
+              {row.binary ? t('binaryFile') : <Stats {...row} />}
             </button>)}
           </div>
         </div>
-        <Patch key={index} file={file} />
+        <div className="roz-diff-patch"><Patch key={file.path} file={file} /></div>
       </>}
     </div>
   </div>;

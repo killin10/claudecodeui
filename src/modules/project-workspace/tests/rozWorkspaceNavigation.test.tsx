@@ -101,6 +101,7 @@ vi.mock('@/modules/project-workspace/hooks/useVisualViewportKeyboardOffset', () 
 vi.mock('@/modules/roz', () => ({
   workspaceFiles: new Map(),
   RozPresenceProvider: Pass,
+  RozReviewPage: () => <div data-testid="standalone-review" />,
   useRozSession: (open: boolean) => ({
     // The loading test leaves Roz unresolved while the ordinary project list arrives.
     id: open && rozReady ? rozSession.id : '',
@@ -184,6 +185,14 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('routes a bookmarked task review outside the full conversation workspace', async () => {
+  window.history.replaceState({}, '', '/roz/tasks/task/review?tab=diff&scope=last_commit');
+  render(<App />);
+  await screen.findByTestId('standalone-review');
+  expect(screen.queryByTestId('workspace-main')).toBeNull();
+  expect(window.location.search).toBe('?tab=diff&scope=last_commit');
 });
 
 test('returns to chat across projects and closes the drawer on repeated same-address picks', async () => {

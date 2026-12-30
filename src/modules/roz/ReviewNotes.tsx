@@ -1,11 +1,11 @@
-import { MessageSquareText, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, MessageSquareText, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
-import { createClientToken } from '@/shared/utils';
+import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 
 type Note = {
   id: string; anchor: string; body: string;
@@ -18,15 +18,24 @@ const Notes = createContext<{
   save: (note: Note) => void; remove: (id: string) => void;
 } | null>(null);
 
-function load(key: string): Note[] {
+/** TaskDiffDrawer counts saved comments across all lines without walking the patch. */
+function fileNoteCounts(notes: Note[]) {
+  const counts = new Map<string, number>();
+  for (const { source } of notes) {
+    if ('path' in source) counts.set(source.path, (counts.get(source.path) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function load(key: string, fallback: Note[] = []): Note[] {
   try {
-    const rows = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    const rows = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(rows) ? rows.filter(n => n && typeof n.id === 'string' && typeof n.anchor === 'string' &&
       typeof n.body === 'string' && n.source && typeof n.source === 'object' && ('path' in n.source
       ? typeof n.source.path === 'string' && Number.isInteger(n.source.line) && typeof n.source.code === 'string'
       : typeof n.source.title === 'string' && typeof n.source.section === 'string' && typeof n.source.excerpt === 'string'
         && (!n.source.quote || typeof n.source.quote === 'string'))) : [];
-  } catch { return []; }
+  } catch { return fallback; }
 }
 
 function formatNote({ source, body }: Note, suggestion: string) {
@@ -39,9 +48,10 @@ function formatNote({ source, body }: Note, suggestion: string) {
 
 const primary = 'rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50';
 
-/** ArtifactReader mounts one session-local tray for all documents and code in the task. */
-export function ReviewNotes({ taskId, children, onFill }: {
-  taskId: string; children: (editing: boolean) => ReactNode; onFill?: (markdown: string) => void;
+/** Roz review surfaces share saved notes per account and task, but never the live editor. */
+export function ReviewNotes({ taskId, children, onFill, standalone }: {
+  taskId: string; children: (editing: boolean, counts: ReadonlyMap<string, number>) => ReactNode; standalone: boolean;
+  onFill?: (markdown: string) => void | boolean;
 }) {
   const { owner } = useMainPresence();
   const { t } = useTranslation('roz');
@@ -52,34 +62,54 @@ export function ReviewNotes({ taskId, children, onFill }: {
   const [editing, edit] = useState<Note>();
   // Keep preview and clear confirmation inside the drawer, away from chat send shortcuts.
   const [panel, setPanel] = useState<'preview' | 'clear'>();
+  // Retain the preview for retry or manual copy if storage or the clipboard is blocked.
+  const [result, setResult] = useState<'copied' | 'failed'>();
   const dialog = useRef<HTMLDialogElement>(null);
+  const unsynced = useRef(false);
   useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key !== null && event.key !== key) return;
+      if (event.storageArea && event.storageArea !== localStorage) return;
+      // A delayed event may already have been superseded. Never echo it back to other tabs.
+      const current = load(key);
+      setNotes(current);
+      setResult(undefined);
+      if (!current.length) setPanel(undefined);
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [key]);
+  function update(apply: (current: Note[]) => Note[]) {
+    // Rebase on the latest snapshot even if the corresponding storage event is still queued.
+    const next = apply(unsynced.current ? notes : load(key, notes));
+    setNotes(next);
     try {
-      if (notes.length) sessionStorage.setItem(key, JSON.stringify(notes));
-      else sessionStorage.removeItem(key);
-    } catch { /* Private browsing and quota errors leave the live draft usable. */ }
-  }, [key, notes]);
+      if (next.length) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+      unsynced.current = false;
+    } catch { unsynced.current = true; }
+  }
   useEffect(() => {
     if (panel) dialog.current?.showModal?.();
   }, [panel]);
   const markdown = panel === 'preview' ? ['## ' + t('feedback'), ...notes.map(n => formatNote(n, t('noteSuggestion')))].join('\n\n') : '';
   function save(note: Note) {
-    setNotes(prev => prev.some(n => n.id === note.id) ? prev.map(n => n.id === note.id ? note : n) : [...prev, note]);
+    update(prev => prev.some(n => n.id === note.id) ? prev.map(n => n.id === note.id ? note : n) : [...prev, note]);
     edit(undefined);
   }
   function start(note: Note) {
     if (editing) { document.querySelector<HTMLTextAreaElement>('[data-roz-editor]')?.focus(); return; }
     edit(note);
   }
-  if (!onFill) return <>{children(false)}</>;
+  if (!onFill && !standalone) return <>{children(false, new Map())}</>;
   return <Notes.Provider value={{ notes, editing, start, cancel: () => edit(undefined), save,
-    remove: id => setNotes(prev => prev.filter(n => n.id !== id)) }}>
-    {children(!!editing)}
+    remove: id => update(prev => prev.filter(n => n.id !== id)) }}>
+    {children(!!editing, fileNoteCounts(notes))}
     <footer className="shrink-0 bg-card px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 text-xs sm:text-sm">
       <div className="mx-auto flex max-w-[52rem] flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5 shadow-md">
         <MessageSquareText size={16} className="text-primary" /><b>{t('noteCount', { count: notes.length })}</b>
         <button type="button" className="p-1 text-muted-foreground disabled:opacity-50" disabled={!notes.length || !!editing} onClick={() => setPanel('clear')}>{t('clearNotes')}</button>
-        <button type="button" className={`${primary} ms-auto max-sm:w-full`} disabled={!notes.length || !!editing} onClick={() => setPanel('preview')}>{t('previewNotes')}</button>
+        <button type="button" className={`${primary} ms-auto max-sm:w-full`} disabled={!notes.length || !!editing} onClick={() => { setResult(undefined); setPanel('preview'); }}>{t('previewNotes')}</button>
         {editing && <span className="text-xs text-muted-foreground">{t('unsavedNote')}</span>}
       </div>
     </footer>
@@ -89,13 +119,20 @@ export function ReviewNotes({ taskId, children, onFill }: {
       <h3 className="font-semibold">{t(panel === 'clear' ? 'clearNotes' : 'feedback')} · {t('noteCount', { count: notes.length })}</h3>
       {panel === 'preview' && <><p className="my-3 text-muted-foreground">{t('previewHint')}</p>
         <pre className="max-h-[55dvh] overflow-auto whitespace-pre-wrap rounded-lg border bg-background p-3 text-xs leading-relaxed [overflow-wrap:anywhere]">{markdown}</pre></>}
-      <div className="mt-4 flex justify-end gap-3">
+      {panel === 'preview' && result === 'failed' && <p role="alert" className="text-destructive">{t('feedbackError')}</p>}
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
         <button type="button" onClick={() => setPanel(undefined)}>{t('common:buttons.cancel')}</button>
-        <button type="button" className={primary} onClick={() => {
+        {standalone && panel === 'preview' && <button type="button" className="inline-flex items-center gap-1 rounded-lg border px-3 py-2"
+          onClick={async () => setResult(await copyTextToClipboard(markdown) ? 'copied' : 'failed')}>
+          {result === 'copied' && <Check size={16} />}{t('copyFeedback')}
+        </button>}
+        {panel === 'clear' ? <button type="button" className={primary} onClick={() => {
           setPanel(undefined);
-          if (panel === 'clear') setNotes([]);
-          else onFill(markdown);
-        }}>{t(panel === 'clear' ? 'common:buttons.confirm' : 'fillNotes')}</button>
+          update(() => []);
+        }}>{t('common:buttons.confirm')}</button> : <button type="button" className={primary} disabled={!onFill} onClick={() => {
+          if (onFill?.(markdown) === false) setResult('failed');
+          else setPanel(undefined);
+        }}>{t(!onFill ? 'threadReadOnly' : standalone ? 'returnFeedback' : 'fillNotes')}</button>}
       </div>
     </dialog>}
   </Notes.Provider>;

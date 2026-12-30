@@ -47,6 +47,7 @@ import {
   rozEventAnchorId,
   rozEventHash,
   parseRozReplyEventId,
+  reviewHandoffKey,
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
 import { parseChatChoices, rozChoiceSuffix, taskDisplayStatus } from '@shared/roz';
@@ -95,6 +96,17 @@ function useChatChoices(scope: string) {
       target={createRozMessageReply(session, reply.message, body)}
       saved={saved?.key === key ? saved.draft : undefined} save={draft => drafts.current.set(scope, { key, draft })} /> };
   }, [scope]);
+}
+
+function readFeedback(key: string) {
+  try {
+    const row = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (row && typeof row.id === 'string' && typeof row.title === 'string' && typeof row.feedback === 'string'
+      && Number.isFinite(row.time) && Date.now() - row.time <= 600_000) {
+      return { id: 'task:' + row.id, apply: (value: string) => replaceRozTaskReplyPrefix(value, row.id, row.title, row.feedback) };
+    }
+  } catch { /* No draft if storage is unavailable. */ }
+  return null;
 }
 
 function RozChatHostBridge({
@@ -178,7 +190,10 @@ function RozChatHostBridge({
     // whose original wall-clock timestamps were not retained).
     return rows.sort((a, b) => Number(a.hostEvent!.id) - Number(b.hostEvent!.id));
   }, [archive, events, hash, displayName, latestByTask, revealedArchive]);
+  const handoff = reviewHandoffKey(owner, threadId, state?.reviewToken);
   const pendingComposerTransform = useMemo(() => {
+    // Keep the one-shot draft until the visible, writable composer actually applies it.
+    if (handoff) return readFeedback(handoff);
     const replyEventId = parseRozReplyEventId(hash || window.location.hash);
     if (replyEventId === null) {
       // A freshly started run may not have posted its first event yet.
@@ -192,12 +207,15 @@ function RozChatHostBridge({
       id: String(event.id),
       apply: (value: string) => replaceRozTaskReplyPrefix(value, event.id, event.title),
     };
-  }, [events, hash, state]);
+  }, [events, hash, state, handoff]);
   const onComposerTransformApplied = useCallback(
     (id: string) => {
+      if (handoff) {
+        try { localStorage.removeItem(handoff); } catch { /* Still discard the history token. */ }
+      }
       navigate({ search, hash: id.startsWith('task:') ? '' : rozEventHash(id) }, { replace: true, state: null });
     },
-    [navigate, search],
+    [navigate, search, handoff],
   );
   const renderTimelineEvent = useCallback<NonNullable<ChatHostExtension['renderTimelineEvent']>>(
     (message, { onFileOpen, quoteIntoComposer, sendText, busy, reloadHistory }) => {
@@ -428,7 +446,7 @@ export function RozPage({
     if (lastNavigation.current === location.key) return;
     lastNavigation.current = location.key;
     if (!main || activeTab === 'chat') return;
-    if (location.state?.replyTask || new URLSearchParams(location.search).has('message') || followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
+    if (location.state?.replyTask || location.state?.reviewToken || new URLSearchParams(location.search).has('message') || followupSourceId(location.search) || /^#roz-event-\d+$/.test(normalizeRozEventHash(location.hash))
       || parseRozReplyEventId(location.hash) !== null) {
       onSelectChat?.();
     }
