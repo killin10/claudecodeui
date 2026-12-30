@@ -8,7 +8,9 @@ import { ObservedTranscript } from '@/modules/chat';
 import { TaskSessionInfo } from '@/modules/roz/TaskSessionControls';
 import { useTaskOrigin } from '@/modules/roz/hooks/useTaskOrigin';
 import { useTaskSession } from '@/modules/roz/hooks/useTaskSession';
-import { rozSessionLink } from '@/modules/roz/utils/rozNavigation';
+import { TaskStatus } from '@/modules/roz/TaskStatus';
+import { rozSessionLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
+import { taskDisplayStatus } from '@shared/roz';
 import type { RozTask, RozTaskSessionContext } from '@shared/roz';
 
 const WIDTH_KEY = 'roz.inspector.width';
@@ -26,8 +28,9 @@ function readRatio() {
 }
 
 /** RozPage's task transcript, in a desktop split or a mobile overlay. */
-export function SessionInspector({ compact, sessionId, tasks, onSelectSession, onClose, onQuote, onResolved }: {
-  compact?: boolean; sessionId: string; tasks: RozTask[]; onSelectSession: (id: string, task: RozTask) => void; onClose: () => void;
+export function SessionInspector({ compact, sessionId, tasks, linkedTask, onSelectSession, onClose, onQuote, onResolved }: {
+  linkedTask?: { id: string; task?: RozTask; failure?: 'deleted' | 'error' };
+  compact?: boolean; sessionId: string | null; tasks: RozTask[]; onSelectSession: (id: string, task: RozTask) => void; onClose: () => void;
   onQuote?: (context: RozTaskSessionContext, origin: RozTask) => void;
   onResolved?: (context: RozTaskSessionContext | null) => void;
 }) {
@@ -36,9 +39,10 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
   const { openFileInEditor } = usePaletteOps();
   const cwd = context?.cwd;
   // Keep the title and role buttons mounted while the new session context loads.
-  const known = tasks.find(task => context ? task.id === context.taskId
-    : task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId);
+  const known = linkedTask?.task ?? (sessionId ? tasks.find(task => context ? task.id === context.taskId
+    : task.latestSessionId === sessionId || task.latestReviewSessionId === sessionId) : undefined);
   const { origin, readOnly } = useTaskOrigin(context?.taskId ?? known?.id, known);
+  const fullPage = sessionId ? rozSessionLink(sessionId) : linkedTask && rozTaskLink(linkedTask.id);
   const execution = origin?.latestSessionId;
   const review = origin?.latestReviewSessionId;
   useEffect(() => {
@@ -101,16 +105,22 @@ export function SessionInspector({ compact, sessionId, tasks, onSelectSession, o
           role: context?.role ?? (sessionId === review ? 'reviewer' : 'executor'),
           onSelect: role => onSelectSession(role === 'reviewer' ? review : execution, origin),
         } : undefined} />
-      <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={rozSessionLink(sessionId)} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>
+      {fullPage && <Link className="inline-grid size-7 shrink-0 place-items-center rounded border" to={fullPage} aria-label={t('fullPage')} title={t('fullPage')}><ExternalLink size={14} /></Link>}
       <button type="button" className="inline-grid size-7 shrink-0 place-items-center rounded border" aria-label={t('common:buttons.close')} onClick={onClose}><X size={14} /></button>
     </header>
-    {context ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
+    {!sessionId && linkedTask ? <div role="status" className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-sm">
+      {known ? <>
+        <TaskStatus status={taskDisplayStatus(known)} />
+        <p className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{known.summary || t('emptyProcess')}</p>
+      </> : <p>{t(linkedTask.failure === 'deleted' ? 'deletedTask' : linkedTask.failure ? 'common:messages.networkError' : 'common:status.loading')}</p>}
+      {!known && <Link className="inline-block text-primary underline" to={rozTaskLink(linkedTask.id)}>{t('taskDetails')}</Link>}
+    </div> : context && sessionId ? <ObservedTranscript key={sessionId + ':' + context.runId} provider={context.provider} sessionId={sessionId}
       title={context.taskTitle} openFile={openFile} expectLive={context.runState === 'active' && context.displayStatus === 'running'} />
       : <div role="status" className="flex-1 p-3 text-sm">{error ?? (context === null ? t('emptyProcess') : t('common:status.loading'))}
         {(error || context === null) && <button onClick={refresh} className="ms-2 underline">{t('common:buttons.retry')}</button>}</div>}
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-3 py-2 text-xs">
       <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Eye size={14} />{t('observer')}</span>
-      {onQuote && !readOnly && <button type="button" disabled={!context} onClick={() => context && origin && onQuote(context, origin)}
+      {sessionId && onQuote && !readOnly && <button type="button" disabled={!context} onClick={() => context && origin && onQuote(context, origin)}
         className="rounded-lg bg-foreground px-2.5 py-1.5 font-medium text-background disabled:opacity-50">{t('quoteLeft')}</button>}
     </footer>
   </aside>;

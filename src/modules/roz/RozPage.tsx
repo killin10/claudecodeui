@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { CircleAlert, PanelsTopLeft, ListChecks, MessageCircle, PauseCircle, Settings2, WifiOff, X } from 'lucide-react';
@@ -12,6 +12,7 @@ import { ArchivedThread, ThreadSource } from '@/modules/roz/ThreadHistory';
 import { ChatHostExtensionContext } from '@/modules/chat';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ChatExecutionOverride, ChatHostExtension, ChatHostNotification, ChatMessage, RozChoiceDraft } from '@/shared/types';
+import { api, readApiJson } from '@/shared/api';
 import { WORKSPACE_SPLIT_MEDIA } from '@/shared/constants';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import { applyRozReplyPrefix, createRozMessageReply, isCliDefaultSentinel } from '@/shared/utils';
@@ -51,7 +52,7 @@ import {
   readRozOutputPath,
 } from '@/modules/roz/utils/rozNavigation';
 import { parseChatChoices, rozChoiceSuffix, taskDisplayStatus } from '@shared/roz';
-import type { Followup, RozArchivedMainPage, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
+import type { Followup, RozArchivedMainPage, RozDetail, RozTask, RozTaskEvent, RozTaskSessionContext, RozThreadDetail } from '@shared/roz';
 
 const wideSnapshot = () => window.matchMedia(WORKSPACE_SPLIT_MEDIA).matches;
 function listenWidth(listener: () => void) {
@@ -59,6 +60,11 @@ function listenWidth(listener: () => void) {
   media.addEventListener('change', listener);
   return () => media.removeEventListener('change', listener);
 }
+
+// Markdown selects a task even before there is a native session to pin or restore.
+type InspectorSelection =
+  | { id: string; taskId?: string; pinned: boolean }
+  | { id: null; taskId: string; pinned: false; detail?: RozTask; failure?: 'deleted' | 'error' };
 
 type RozSessionShellState = {
   thread?: RozThreadDetail;
@@ -409,13 +415,13 @@ export function RozPage({
   // WorkspaceMain portals its existing tabs into the sole Roz header.
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   // Keep a native fallback for historical links and tasks outside the overview's first page.
-  const [selection, setSelection] = useState<{ id: string; taskId?: string; pinned: boolean } | null>(null);
+  const [selection, setSelection] = useState<InspectorSelection | null>(null);
   // Keep the review next to the conversation, not inside a clipped timeline row.
   const [reviewSlot, setReviewSlot] = useState<HTMLElement | null>(null);
   // Only one event can own the review pane, mutually exclusive with session inspection.
   const [reviewId, setReviewId] = useState<string>();
-  const tasksById = useMemo(() => new Map(overview.sessionTasks.map(task => [task.id, task])),
-    [overview.sessionTasks]);
+  const tasksById = useMemo(() => new Map(overview.inspectorTasks.map(task => [task.id, task])),
+    [overview.inspectorTasks]);
   // Hand off a one-shot draft edit to the existing left composer without touching the URL.
   const [quote, setQuote] = useState<ChatHostExtension['pendingComposerTransform']>(null);
   const clearQuote = useCallback(() => setQuote(null), []);
@@ -455,9 +461,31 @@ export function RozPage({
   const enabled = main && (ready || archived) && wide && !isMobile;
   const visible = enabled && activeTab === 'chat';
   const followedTask = !selection?.pinned ? selection?.taskId : undefined;
-  const currentTask = followedTask && tasksById.get(followedTask);
-  const liveId = currentTask && activeRozSessionId(currentTask);
+  const linked = selection?.id === null ? selection : null;
+  const currentTask = followedTask ? tasksById.get(followedTask) : undefined;
+  const task = currentTask ?? linked?.detail;
+  // Drop the one-off snapshot once the live list takes over. If the row later
+  // disappears, recheck it rather than reviving stale details or a past failure.
+  if (linked && currentTask && (linked.detail || linked.failure)) {
+    setSelection({ id: null, taskId: linked.taskId, pinned: false });
+  }
+  const liveId = task && activeRozSessionId(task);
   const selected = visible ? liveId || selection?.id || null : null;
+  // Keep an open editor concealed for the whole selection, including a sessionless task.
+  const panelId = visible ? selected ?? linked?.taskId ?? null : null;
+  function inspectMarkdownTask(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element && event.target.closest('a[data-markdown-route]');
+    // React portals (e.g. an artifact reader) are not part of the conversation body.
+    if (!link || !event.currentTarget.contains(link)) return;
+    const taskId = /^\/(?:roz|assistant)\/tasks\/([\w-]+)$/.exec(link.getAttribute('data-markdown-route') ?? '')?.[1];
+    if (!taskId) return;
+    event.preventDefault();
+    setReviewId(undefined);
+    setSelection({ id: null, taskId, pinned: false });
+    // Don't restore placeholders (including deleted tasks) on the next visit.
+    workspacePanels.delete(panelKey);
+  }
   const close = useCallback(() => {
     if (workspacePanels.get(panelKey)?.kind === 'task') workspacePanels.delete(panelKey);
     setSelection(null);
@@ -465,7 +493,7 @@ export function RozPage({
   const observe = useCallback((id: string, source?: RozTask) => {
     onSelectChat?.();
     setReviewId(undefined);
-    const task = source ?? overview.sessionTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
+    const task = source ?? overview.inspectorTasks.find(item => item.latestSessionId === id || item.latestReviewSessionId === id);
     // The inspector can pick a non-live role. Routes and historical links still follow the live session.
     const pinned = Boolean(source && activeRozSessionId(source) !== id);
     if (task) {
@@ -478,21 +506,25 @@ export function RozPage({
       workspacePanels.delete(panelKey);
     }
     setSelection({ id, taskId: task?.id, pinned });
-  }, [onSelectChat, overview.sessionTasks, panelKey]);
+  }, [onSelectChat, overview.inspectorTasks, panelKey]);
   const resolved = useCallback((task: RozTaskSessionContext | null) => {
-    if (!task) return close();
+    if (!task) {
+      // The task link still has a details entry when its transcript is unavailable.
+      if (!linked) close();
+      return;
+    }
     // A context refresh must never overwrite a manual lock or a newer editor selection.
-    if (selection?.taskId) return;
+    if (linked ? workspacePanels.get(panelKey) : selection?.taskId) return;
     workspacePanels.set(panelKey, { kind: 'task', taskId: task.taskId, role: task.role ?? 'executor' });
-    setSelection(current => current && { ...current, taskId: task.taskId });
-  }, [close, panelKey, selection?.taskId]);
+    if (!linked) setSelection(current => current && { ...current, taskId: task.taskId });
+  }, [close, linked, panelKey, selection?.taskId]);
 
   if (selection && !visible) setSelection(null);
   if (reviewId && !visible) setReviewId(undefined);
   const { findInspectorTask } = overview;
   // Resolve a historical link once when its task is outside the live page. Depend on the
   // missing id, not the overview snapshot: findInspectorTask itself publishes a snapshot.
-  const missingTask = followedTask && !currentTask ? followedTask : null;
+  const missingTask = !linked && followedTask && !currentTask ? followedTask : null;
   useEffect(() => {
     if (!missingTask) return;
     const request = new AbortController();
@@ -505,10 +537,34 @@ export function RozPage({
     return () => request.abort();
   }, [findInspectorTask, missingTask]);
 
+  // A fresh link can beat the overview, or refer to a task beyond its first page.
+  // Cancel the lookup if the overview catches up or a different panel wins.
+  useEffect(() => {
+    if (!linked || currentTask || linked.detail || linked.failure) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(taskId: string) {
+      const response = await api.roz.taskDetail(taskId, { signal });
+      const detail = response.status === 404 ? null : await readApiJson<RozDetail>(response);
+      const task = detail?.task;
+      return task?.id === taskId && !task.deletion ? { detail: task } : { failure: 'deleted' as const };
+    }
+    void load(linked.taskId).catch(() => ({ failure: 'error' as const })).then(result => {
+      if (!signal.aborted) setSelection(current => current === linked ? { ...linked, ...result } : current);
+    });
+    return () => controller.abort();
+  }, [linked, currentTask]);
+
   // A missed status frame can also mean a new native session, not just missing tail rows.
   useRealtimePolling({
     enabled: visible && Boolean(followedTask),
     onRefresh: overview.refresh,
+    onEvent(event) {
+      if (linked && !currentTask && event.kind === 'roz_task_deleted' && event.taskId === linked.taskId) {
+        workspacePanels.delete(panelKey);
+        setSelection({ id: null, taskId: linked.taskId, pinned: false, failure: 'deleted' });
+      }
+    },
     connectedPollMs: 30_000,
     disconnectedPollMs: 5_000,
   });
@@ -529,7 +585,7 @@ export function RozPage({
   }, [visible, outputPath, requestedSession, selection, findInspectorTask, panelKey]);
 
   const host = useMemo(() => ({
-    toolbar, unread: overview.unread, selected,
+    toolbar, unread: overview.unread, selected: panelId,
     fillReview: chatVisible && !archived ? (id: string, title: string, feedback: string) =>
       setQuote({ id: 'review:' + id, apply: value => replaceRozTaskReplyPrefix(value, id, title, feedback) }) : undefined,
     review: visible ? { slot: reviewSlot, id: reviewId, select: (id?: string) => {
@@ -538,7 +594,7 @@ export function RozPage({
     } } : undefined,
     observation: createTaskObservation(tasksById, selected, enabled ? observe : undefined),
     close, panelKey, explicitOpen: Boolean(outputPath || (enabled && requestedSession)),
-  }), [toolbar, reviewSlot, reviewId, visible, chatVisible, archived, overview.unread, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
+  }), [toolbar, reviewSlot, reviewId, visible, chatVisible, archived, overview.unread, panelId, selected, tasksById, enabled, observe, close, panelKey, outputPath, requestedSession]);
   function quoteTask(task: RozTaskSessionContext, origin: RozTask) {
     const event = task.questionEvent ?? task.conversationEvent;
     if ((origin.originThreadId ?? undefined) !== threadId) {
@@ -728,7 +784,7 @@ export function RozPage({
         </div>
       )}
       <div className={main ? 'flex min-h-0 min-w-0 flex-1' : 'hidden'}>
-      <div className="relative min-h-0 min-w-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1" onClickCapture={visible ? inspectMarkdownTask : undefined}>
         {thread && archived ? <ArchivedThread key={thread.id} thread={thread} author={overview.displayName} /> : sessionState ? (
           <>
             {ready && sessionState.error && (
@@ -784,7 +840,8 @@ export function RozPage({
         )}
       </div>
       {reviewId && <aside ref={setReviewSlot} data-quote-ignore="true" className="flex w-[54%] min-w-0 flex-col border-s bg-card empty:hidden" />}
-      {selected && <SessionInspector sessionId={selected} tasks={overview.sessionTasks}
+      {panelId && <SessionInspector sessionId={selected} tasks={overview.inspectorTasks}
+        linkedTask={linked ? { id: linked.taskId, task, failure: linked.failure } : undefined}
         onSelectSession={observe} onClose={close} onQuote={archived ? undefined : quoteTask} onResolved={resolved} />}
       </div>
       {!main &&

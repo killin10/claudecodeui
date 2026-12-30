@@ -50,7 +50,7 @@ function AnchorProbe() {
 }
 
 function Workspace({ mobile }: { mobile: boolean }) {
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const { markSessionProcessing, markSessionIdle } = useSessionProtectionActions();
   const main = pathname === '/roz';
   const roz = useRozSession(main, subscribe);
@@ -69,6 +69,7 @@ function Workspace({ mobile }: { mobile: boolean }) {
     <button onClick={() => setTab('files')}>Show files</button>
     <button onClick={() => setTab('chat')}>Show chat</button>
     <output data-testid="route">{tab}{hash}</output>
+    <output data-testid="location">{pathname}{search}{hash}</output>
     <RozPage activeTab={tab} isMobile={mobile} onSelectChat={() => setTab('chat')}
       sessionState={{ ...roz, sessionId: roz.id, hasSession: Boolean(roz.selection) }}>
       <AnchorProbe />
@@ -181,7 +182,7 @@ it.each(['single', 'multiple'])('sends the last %s question once and only collap
   await waitFor(() => expect(screen.queryByLabelText('Additional details')).toBeNull());
 });
 
-function renderSideChat(transcript: typeof messages, detail: Partial<RozThreadDetail> = {}) {
+function renderSideChat(transcript: typeof messages, detail: Partial<RozThreadDetail> = {}, mobile = true) {
   const id = '11111111-1111-4111-8111-111111111111';
   vi.spyOn(api.roz, 'thread').mockImplementation(async () => Response.json({ id, title: 'Side', version: 1, ...detail }));
   vi.spyOn(api.roz, 'openSession').mockImplementation(async () => Response.json({
@@ -191,8 +192,28 @@ function renderSideChat(transcript: typeof messages, detail: Partial<RozThreadDe
   vi.spyOn(api.providers, 'sessionMessages').mockImplementation(async () => Response.json({
     messages: transcript.map(m => ({ ...m, sessionId: 'side' })), total: transcript.length, hasMore: false,
   }));
-  return renderWorkspace('/roz?thread=' + id, true);
+  return renderWorkspace('/roz?thread=' + id, mobile);
 }
+
+it.each(['main', 'side'])('opens a Markdown task link beside the actual %s transcript without leaving it', async scope => {
+  vi.spyOn(window, 'matchMedia').mockReturnValue({
+    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  } as unknown as MediaQueryList);
+  const task = { id: 'build', title: 'Build', status: 'running', latestSessionId: 'exec',
+    latestReviewSessionId: 'review', activeSessionRole: 'reviewer' };
+  vi.spyOn(api.roz, 'tasks').mockImplementation(async () => Response.json([task]));
+  const sessionLookup = vi.spyOn(api.roz, 'taskSession').mockImplementation(async () => Response.json(null));
+  const transcript = [...messages.slice(0, -1), { ...messages[39], role: 'assistant', content: '[**Inspect build**](/roz/tasks/build)' }];
+  if (scope === 'side') renderSideChat(transcript, {}, false);
+  else await mount(false, '/roz', transcript);
+  const link = await screen.findByText('Inspect build');
+  const route = screen.getByTestId('location').textContent;
+  expect(fireEvent.click(link)).toBe(false);
+  expect(screen.getByTestId('location').textContent).toBe(route);
+  expect(sessionLookup).toHaveBeenCalledWith('review', expect.anything());
+  expect(screen.getByRole('link', { name: 'Full page' }).getAttribute('href')).toBe('/session/review');
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+});
 
 it.each([false, true])('places one source above the scrolling Side Chat transcript (has messages: %s)', async populated => {
   vi.mocked(api.roz.events).mockImplementation(async () => Response.json([]));

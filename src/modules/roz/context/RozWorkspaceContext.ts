@@ -37,6 +37,7 @@ export const RozWorkspaceContext = createContext<{
   fillReview?: (id: string, title: string, feedback: string) => void;
   review?: { slot: HTMLElement | null; id?: string; select: (id?: string) => void };
   unread: boolean;
+  /** The editor yields to this session, or to the task itself while it has no session. */
   selected: string | null;
   observation?: ReturnType<typeof createTaskObservation>;
   panelKey: string;

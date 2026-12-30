@@ -23,7 +23,8 @@ export type RozOverview = {
   activeCount: number;
   scheduledCount: number;
   paused: boolean;
-  sessionTasks: RozTask[];
+  /** Also include tasks awaiting their first session so the inspector can follow startup. */
+  inspectorTasks: RozTask[];
   latestAttentionTitle: string;
 };
 
@@ -37,7 +38,7 @@ const EMPTY_OVERVIEW: RozOverview = {
   activeCount: 0,
   scheduledCount: 0,
   paused: false,
-  sessionTasks: [],
+  inspectorTasks: [],
   latestAttentionTitle: '',
 };
 
@@ -80,7 +81,7 @@ export function deriveRozOverview(
     activeCount: active.length,
     scheduledCount: scheduled.length,
     paused,
-    sessionTasks: tasks.filter(task => !task.deletion && (task.latestSessionId || task.latestReviewSessionId)).sort((a, b) => b.updated - a.updated),
+    inspectorTasks: tasks.filter(task => !task.deletion).sort((a, b) => b.updated - a.updated),
     latestAttentionTitle: attention[0]?.title ?? '',
   }, presence);
 }

@@ -6,6 +6,7 @@ import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatHostExtensionContext } from '@/modules/chat';
+import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import { SessionInspector } from '@/modules/roz/SessionInspector';
 import { RozPage } from '@/modules/roz/RozPage';
 import { RozHeaderChip, RozSidebarCard } from '@/modules/roz/RozSidebarCard';
@@ -324,6 +325,156 @@ describe('roz UI', () => {
     expect(controls.querySelector('a')?.getAttribute('href')).toBe('/session/original');
     fireEvent.click(view.getByRole('button', { name: 'roz:reply' }));
     expect(reply).toHaveBeenCalledWith(42, 'Report');
+  });
+
+  describe('Markdown task links', () => {
+    function openChat(body: string, wide = true, mobile = false) {
+      vi.spyOn(window, 'matchMedia').mockReturnValue({
+        matches: wide, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      } as unknown as MediaQueryList);
+      function Location() {
+        const { pathname, search, hash } = useLocation();
+        return <output data-testid="location">{pathname + search + hash}</output>;
+      }
+      return render(<MemoryRouter initialEntries={['/roz']}>
+        <RozPage isMobile={mobile}>
+          <TaskMarkdown>{body}</TaskMarkdown>
+          <Link to="/roz/tasks/build">ordinary link</Link>
+        </RozPage>
+        <Location />
+      </MemoryRouter>);
+    }
+
+    beforeEach(() => {
+      rozApi.tasks.mockImplementation(async () => Response.json([]));
+      rozApi.taskDetail.mockReset();
+      rozApi.taskSession.mockReset().mockImplementation(async () => Response.json({
+        taskId: 'build', provider: 'pi', displayStatus: 'running', runNumber: 1,
+      }));
+    });
+
+    afterEach(() => {
+      workspacePanels.delete('roz:');
+      vi.restoreAllMocks();
+      rozApi.taskSession.mockReset();
+      rozApi.taskDetail.mockReset();
+    });
+
+    it('keeps a queued task in the same pane until its session arrives', async () => {
+      const task = { id: 'build', title: 'My build', status: 'queued', latestSessionId: '' };
+      rozApi.tasks.mockImplementation(async () => Response.json([task]));
+      const view = openChat('[inspect](/assistant/tasks/build)');
+      await view.findByRole('button', { name: 'statusActive:1' });
+      fireEvent.click(view.getByText('inspect'));
+      const pane = view.getByRole('complementary');
+      expect(within(pane).getByText('queued')).toBeTruthy();
+      expect(within(pane).getByText('My build').getAttribute('href')).toBe('/roz/tasks/build');
+      expect(rozApi.taskDetail).not.toHaveBeenCalled();
+      expect(rozApi.taskSession).not.toHaveBeenCalled();
+      Object.assign(task, { status: 'running', latestSessionId: 'exec' });
+      await act(async () => wsListeners.forEach(fn => fn({ kind: 'roz_task_event' })));
+      await within(pane).findByText('observing:exec');
+      expect(view.getByTestId('location').textContent).toBe('/roz');
+      fireEvent.click(within(pane).getByRole('link', { name: 'taskDetails' }));
+      expect(view.getByTestId('location').textContent).toBe('/roz/tasks/build');
+    });
+
+    it('gets a missing task once and follows the overview instead of a late response', async () => {
+      let finish!: (response: Response) => void;
+      rozApi.taskDetail.mockReturnValue(new Promise<Response>(done => { finish = done; }));
+      const view = openChat('[inspect](/roz/tasks/build)');
+      fireEvent.click(view.getByText('inspect'));
+      expect(rozApi.taskDetail).toHaveBeenCalledWith('build', expect.anything());
+      rozApi.tasks.mockImplementation(async () => Response.json([
+        { id: 'build', status: 'running', title: 'Fresh', latestSessionId: 'live' },
+      ]));
+      await act(async () => wsListeners.forEach(fn => fn({ kind: 'roz_task_event' })));
+      await view.findByText('observing:live');
+      await act(async () => finish(Response.json({ task: { id: 'build', latestSessionId: 'old' } })));
+      expect(view.getByText('observing:live')).toBeTruthy();
+      expect(rozApi.taskDetail).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not show a stale off-page summary after the task is deleted', async () => {
+      rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task: {
+        id: 'build', title: 'Pending', status: 'queued',
+      } }));
+      const view = openChat('[inspect](/roz/tasks/build)');
+      fireEvent.click(view.getByText('inspect'));
+      await view.findByText('Pending');
+      const deletion = { kind: 'roz_task_deleted', taskId: 'build' };
+      await act(async () => wsListeners.forEach(fn => fn(deletion)));
+      expect(view.getByText('deletedTask')).toBeTruthy();
+      expect(view.queryByText('Pending')).toBeNull();
+      expect(workspacePanels.get('roz:')).toBeUndefined();
+    });
+
+    it('does not reopen a closed pane when the task arrives late', async () => {
+      let finish!: (response: Response) => void;
+      rozApi.taskDetail.mockReturnValue(new Promise<Response>(done => { finish = done; }));
+      const view = openChat('[inspect](/roz/tasks/build)');
+      fireEvent.click(view.getByText('inspect'));
+      fireEvent.click(within(view.getByRole('complementary')).getByRole('button', { name: 'common:buttons.close' }));
+      await act(async () => finish(Response.json({ task: { id: 'build', latestSessionId: 'late' } })));
+      expect(view.queryByRole('complementary')).toBeNull();
+      expect(rozApi.taskSession).not.toHaveBeenCalled();
+    });
+
+    it('uses a session outside the overview without a second detail lookup', async () => {
+      rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task: {
+        id: 'build', status: 'completed', title: 'Older build', latestSessionId: 'historical',
+      } }));
+      const view = openChat('[inspect](/roz/tasks/build)');
+      fireEvent.click(view.getByText('inspect'));
+      await view.findByText('observing:historical');
+      expect(view.getByText('Older build')).toBeTruthy();
+      expect(rozApi.taskDetail).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['reminder', 200, 'Reminder delivered'],
+      ['deleted', 404, 'deletedTask'],
+      ['offline', 503, 'common:messages.networkError'],
+    ] as const)('keeps task details available without a transcript: %s', async (_, status, message) => {
+      rozApi.taskDetail.mockResolvedValueOnce(Response.json({ task: {
+        id: 'build', title: 'Reminder', status: 'completed', summary: 'Reminder delivered',
+      } }, { status }));
+      const view = openChat('[inspect](/roz/tasks/build)');
+      fireEvent.click(view.getByText('inspect'));
+      const pane = within(view.getByRole('complementary'));
+      await pane.findByText(message);
+      expect(pane.getByRole('link', { name: 'fullPage' }).getAttribute('href')).toBe('/roz/tasks/build');
+      expect(rozApi.taskSession).not.toHaveBeenCalled();
+      expect(workspacePanels.get('roz:')).toBeUndefined();
+      fireEvent.click(pane.getByRole('button', { name: 'common:buttons.close' }));
+      expect(view.queryByRole('complementary')).toBeNull();
+    });
+
+    it('leaves modified clicks and middle clicks to the browser', () => {
+      const view = openChat('[inspect](/roz/tasks/build)');
+      const link = view.getByText('inspect');
+      // Observe the browser's default before cancelling it for jsdom.
+      const defaults: boolean[] = [];
+      const check = (event: MouseEvent) => { defaults.push(event.defaultPrevented); event.preventDefault(); };
+      for (const options of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+        document.addEventListener('click', check, { once: true });
+        fireEvent.click(link, options);
+      }
+      expect(defaults).toEqual([false, false, false, false, false]);
+      expect(view.queryByRole('complementary')).toBeNull();
+      expect(rozApi.taskDetail).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['narrow', '/roz/tasks/build'], ['mobile', '/roz/tasks/build'], ['ordinary link', '/roz/tasks/build'],
+      ['artifact', '/roz/tasks/build#artifact-a'], ['review', '/roz/tasks/build/review'],
+      ['query', '/roz/tasks/build?tab=logs'], ['session', '/session/exec'],
+    ])('preserves full-page navigation: %s', (mode, href) => {
+      const view = openChat('[inspect](' + href + ')', mode !== 'narrow', mode === 'mobile');
+      fireEvent.click(view.getByText(mode === 'ordinary link' ? mode : 'inspect'));
+      expect(view.getByTestId('location').textContent).toBe(href);
+      expect(view.queryByRole('complementary')).toBeNull();
+    });
   });
 
   it('follows live task roles and native replacements unless the inspector pins a session', async () => {

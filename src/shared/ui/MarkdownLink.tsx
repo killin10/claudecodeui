@@ -32,7 +32,7 @@ function AppRouteLink({ href, children, onNavigate }: Pick<MarkdownLinkProps, 'c
     }
   }
   return inRouter
-    ? <Link to={href} className={LINK_CLASS} onClick={handleClick}>{children}</Link>
+    ? <Link to={href} data-markdown-route={href} className={LINK_CLASS} onClick={handleClick}>{children}</Link>
     : <a href={href} className={LINK_CLASS}>{children}</a>;
 }
 
