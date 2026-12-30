@@ -74,6 +74,23 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.equal(res.headers.get('cache-control'), 'no-store');
     return await res.json() as RozTaskDiff;
   };
+  await t.test('delivery diff candidates require a worktree or two different recorded commits, not just cwd', async () => {
+    const { taskEvents } = await import('../roz-events.js');
+    db.exec(`INSERT INTO roz_timeline_entries(owner,subject_task_id,entry_kind,role,body) VALUES
+      (1,'${task}','task_event','delivery','Worktree'),
+      (1,'repo','task_event','question','Question'),
+      (1,'repo','task_event','delivery','Delivery')`);
+    const candidates = () => taskEvents(1, 0).map(event => event.diffCandidate);
+    assert.deepEqual(candidates(), [1, 1, 0]);
+    const record = db.prepare("UPDATE roz_tasks SET git_base_sha=?,git_head_sha=? WHERE id='repo'");
+    for (const [base, head] of [[baseSha, null], [null, baseSha], ['', baseSha], [baseSha, ''], [baseSha, baseSha]]) {
+      record.run(base, head);
+      assert.equal(candidates().at(-1), 0);
+    }
+    record.run(baseSha, 'b'.repeat(40));
+    assert.equal(candidates().at(-1), 1);
+    record.run(null, null);
+  });
   await t.test('presence groups only current, owned questions and failures', async () => {
     db.exec(`UPDATE roz_tasks SET status='waiting',approval=1 WHERE id IN ('${task}','repo');
       UPDATE roz_tasks SET status='failed' WHERE id='plain';

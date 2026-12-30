@@ -41,6 +41,28 @@ afterEach(() => {
 });
 
 describe('Roz artifact reader', () => {
+  it('omits the diff for a read-only delivery, even with an explicit empty file report', async () => {
+    const view = await card({ artifacts: [], filesReported: 1, files: [], diffCandidate: 0 });
+    expect(view.getByText('本次无文件交付')).toBeTruthy();
+    expect(view.queryByRole('button', { name: '查看代码改动' })).toBeNull();
+  });
+
+  it('offers a diff for a managed worktree or changed commits without reported files', async () => {
+    const diff = vi.spyOn(api.roz, 'taskDiff');
+    const view = await card({ artifacts: [], files: [], diffCandidate: 1 });
+    expect(view.getByRole('button', { name: '查看代码改动' })).toBeTruthy();
+    expect(diff).not.toHaveBeenCalled();
+  });
+
+  it('offers a diff for files on this delivery alone unless the task was deleted', async () => {
+    const files: RozTaskEvent['files'] = [{ path: '/repo/file', change: 'modified' }];
+    const view = await card({ files, diffCandidate: 0 });
+    expect(view.getByRole('button', { name: '查看代码改动' })).toBeTruthy();
+    view.unmount();
+    const deleted = await card({ files, diffCandidate: 0, deleted: 1 });
+    expect(deleted.queryByRole('button', { name: '查看代码改动' })).toBeNull();
+  });
+
   it('opens delivery links in place and releases the reader for linked files, not blocked or web links', async () => {
     const body = '[浅色](file:///tmp/浅色.png) [blocked](data:text/plain,foo) [web](https://example.org)';
     vi.spyOn(api.roz, 'taskDetail').mockResolvedValue(Response.json({ artifacts: [{ ...artifact, body }] }));

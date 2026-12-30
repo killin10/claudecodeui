@@ -754,7 +754,7 @@ export type RozTaskEvent = {
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;
   deleted?: number;
-  /** A checkout candidate. The diff endpoint resolves Git membership only on demand. */
+  /** Deliveries require a managed worktree or changed commits here. The card also checks its own files. */
   diffCandidate?: number;
   /** Only present on a still actionable final delivery in a writable thread. */
   nextSteps?: string[];

@@ -374,7 +374,8 @@ export function RozTaskEventCard({
       </div>
       <EventBody key={event.id} event={event} targeted={targeted} />
       {(event.kind === 'delivery' || event.kind === 'question') && <ArtifactReader
-        key={'reader:' + event.id} artifacts={event.artifacts} taskId={event.task} showDiff={!!event.diffCandidate}
+        key={'reader:' + event.id} artifacts={event.artifacts} taskId={event.task}
+        showDiff={!!event.diffCandidate || (event.kind === 'delivery' && !!event.files?.length)}
         deleted={event.deleted} onFileOpen={onFileOpen}
         onFill={onReply && !conversation?.thread?.archivedAt && !event.deleted
           ? markdown => onReply(event.id, event.title, markdown) : undefined} />}

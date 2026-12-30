@@ -963,6 +963,14 @@ describe('roz UI', () => {
     }} refresh={async () => {}} /></MemoryRouter>);
   }
 
+  it('keeps the on-demand diff in task details for a read-only checkout', () => {
+    const task = { ...detailTask, status: 'completed', question: '', questionId: '', gitBaseSha: 'abc', gitHeadSha: 'abc' } as const;
+    const view = render(<MemoryRouter><TaskDetailView detail={{
+      task, messages: [], artifacts: [], files: [], runs: [],
+    }} refresh={async () => {}} /></MemoryRouter>);
+    expect(within(view.getByRole('banner')).getByRole('button', { name: 'viewCode' })).toBeTruthy();
+  });
+
   it.each(['running', 'completed'] as const)('uses the same session link for a %s task in details', status => {
     const view = renderDetail({
       ...detailTask, status, latestSessionId: 'exec', latestReviewSessionId: 'review',

@@ -1203,7 +1203,9 @@ export const rozTasksDb = {
            COALESCE(t.title,'') AS title,
            (t.deletion <> 0) AS deleted,
            r.session_id AS sessionId,
-           (t.deletion=0 AND (t.worktree IS NOT NULL OR t.cwd<>'')) AS diffCandidate,
+           (t.deletion=0 AND (t.worktree IS NOT NULL OR CASE WHEN m.role='delivery'
+             THEN COALESCE(t.git_base_sha,'')<>'' AND COALESCE(t.git_head_sha,'')<>'' AND t.git_base_sha<>t.git_head_sha
+             ELSE t.cwd<>'' END)) AS diffCandidate,
            m.files_reported AS filesReported,
            m.role AS kind,
            i.prompt AS question,
