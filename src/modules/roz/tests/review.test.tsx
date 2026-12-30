@@ -421,6 +421,136 @@ function reviewRoute(query: string) {
   </MemoryRouter></I18nextProvider>);
 }
 
+const contextLines = Array.from({ length: 120 }, (_, index) => `line-${index + 1}`);
+const contextFile = { path: 'src/a.ts', added: 1, removed: 1, patch: [
+  '@@ -26,7 +26,8 @@', ' line-26', ' line-27', ' line-28', '+line-29', ' line-30', ' line-31', ' line-32', ' line-33',
+  '@@ -86,8 +87,7 @@', ' line-87', ' line-88', ' line-89', ' line-90', '-removed', ' line-91', ' line-92', ' line-93', '',
+].join('\n') };
+
+it('lazily expands both edges of gaps, caches the file and anchors notes to new line numbers', async () => {
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', files: [contextFile] }));
+  const read = vi.spyOn(api.roz, 'taskDiffFile').mockResolvedValue(Response.json({ lines: contextLines }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  await view.findByText('line-26');
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(view.getAllByText('向上展开 20 行')[0]);
+  await view.findByText('line-6');
+  expect(view.queryByText('line-5')).toBeNull();
+  fireEvent.click(view.getByText('展开 5 行'));
+  expect(view.getByText('line-1')).toBeTruthy();
+  fireEvent.click(view.getAllByText('向下展开 20 行')[0]);
+  expect(view.getByText('line-53')).toBeTruthy();
+  expect(view.queryByText('line-54')).toBeNull();
+  fireEvent.click(view.getByText('向上展开 20 行'));
+  expect(view.getByText('line-67')).toBeTruthy();
+  fireEvent.click(view.getByText('展开 13 行'));
+  fireEvent.click(view.getByText('向下展开 20 行'));
+  expect(view.getByText('line-113')).toBeTruthy();
+  expect(view.getByText('展开 7 行')).toBeTruthy();
+  const row = view.getByText('line-54').closest('.roz-diff-line')!;
+  expect(Array.from(row.querySelectorAll('span'), span => span.textContent)).toEqual(['53', '54', ' ']);
+  fireEvent.click(within(row as HTMLElement).getByText('54'));
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: 'context note' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByText('展开全文'));
+  expect(view.getByText('line-120')).toBeTruthy();
+  expect(view.getByLabelText('添加批注 · +29')).toBeTruthy();
+  expect(view.getByLabelText('添加批注 · −90')).toBeTruthy();
+  expect(view.getByText('line-100').closest('.roz-diff-line')?.textContent).toContain('100100');
+  fireEvent.click(view.getByText('仅看改动'));
+  expect(view.queryByText('line-54')).toBeNull();
+  fireEvent.click(view.getByText('展开全文'));
+  expect(view.getByText('context note')).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  expect(view.getByText(/src\/a.ts:54/).textContent).toContain('line-54');
+});
+
+it('offers the exact short tail on first paint, excludes EOF and never fabricates truncated context', async () => {
+  const files = [{ ...contextFile, newLines: 96 }, { ...contextFile, path: 'end', newLines: 93 },
+    { path: 'new', patch: '@@ -0,0 +1 @@\n+first\n', added: 1, removed: 0 }];
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', files }));
+  const read = vi.spyOn(api.roz, 'taskDiffFile').mockResolvedValueOnce(Response.json({ lines: contextLines.slice(0, 96) }))
+    .mockResolvedValueOnce(Response.json({ lines: contextLines.slice(0, 40), truncated: true }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  fireEvent.click(await view.findByText('展开 3 行'));
+  await view.findByText('line-96');
+  expect(view.queryByText('line-97')).toBeNull();
+  fireEvent.click(view.getByTitle('end'));
+  expect(view.getAllByText('向下展开 20 行')).toHaveLength(1);
+  fireEvent.click(view.getByText('展开全文'));
+  await view.findByText(/文件过大/);
+  expect(view.getByText('line-40')).toBeTruthy();
+  expect(view.queryByText('line-41')).toBeNull();
+  expect(view.getByText('line-93')).toBeTruthy();
+  fireEvent.click(view.getByTitle('new'));
+  expect(view.queryByText('展开全文')).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it.each([20, 40])('does not expand upward from a truncated prefix of %i lines instead of the hunk', async count => {
+  const file = { path: 'large.ts', added: 1, removed: 1, patch: '@@ -87,2 +87,2 @@\n line-87\n-old\n+line-88\n' };
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', files: [file] }));
+  const read = vi.spyOn(api.roz, 'taskDiffFile').mockResolvedValue(Response.json({ lines: contextLines.slice(0, count), truncated: true }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  fireEvent.click(await view.findByText('向上展开 20 行'));
+  await view.findByText(/文件过大/);
+  expect(view.queryByText(`line-${count}`)).toBeNull();
+  expect(view.queryByText('向上展开 20 行')).toBeNull();
+  expect(view.getByText('展开全文')).toBeTruthy();
+  fireEvent.click(view.getByText(count === 20 ? '展开 20 行' : '向下展开 20 行'));
+  expect(view.getByText('line-1')).toBeTruthy();
+  expect(view.getByText('line-20')).toBeTruthy();
+  expect(view.queryByText('line-21')).toBeNull();
+  expect(view.getByText('@@ -87,2 +87,2 @@')).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('refuses to annotate a changed working copy and aborts the retry on file switch', async () => {
+  const files = [{ ...contextFile, newLines: 120 }, { ...contextFile, path: 'other' }];
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', files }));
+  const read = vi.spyOn(api.roz, 'taskDiffFile').mockResolvedValueOnce(Response.json({ lines: [...contextLines, 'appended'] }))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  fireEvent.click(await view.findByText('展开全文'));
+  await view.findByText(/无法加载上下文/);
+  expect(view.queryByText('line-1')).toBeNull();
+  fireEvent.click(view.getByText('展开全文'));
+  fireEvent.click(view.getByTitle('other'));
+  expect(read.mock.calls[1][2]?.signal?.aborted).toBe(true);
+  expect(view.queryByText(/无法加载上下文/)).toBeNull();
+});
+
+it('keeps the patch after a failed read and isolates standalone file and scope changes', async () => {
+  vi.mocked(api.roz.taskDetail).mockResolvedValue(Response.json({ task: { id: 'task', cwd: '/repo' }, artifacts: [] }));
+  vi.spyOn(api.roz, 'taskDiff').mockImplementation(async () => Response.json({ status: 'ok', files: [contextFile,
+    { ...contextFile, path: 'other' }] }));
+  const read = vi.spyOn(api.roz, 'taskDiffFile').mockRejectedValueOnce(new Error('offline'))
+    .mockImplementation(async () => Response.json({ lines: contextLines }));
+  const view = reviewRoute('tab=diff&scope=last_commit');
+  fireEvent.click(await view.findByText('展开全文'));
+  await view.findByText(/无法加载上下文/);
+  expect(view.getByText('removed')).toBeTruthy();
+  fireEvent.click(view.getByText('展开全文'));
+  await view.findByText('line-120');
+  expect(read).toHaveBeenCalledWith('task', contextFile.path, expect.objectContaining({ scope: 'last_commit' }));
+  fireEvent.click(view.getByTitle('other'));
+  expect(view.queryByText('line-120')).toBeNull();
+  fireEvent.click(view.getByText('展开全文'));
+  await view.findByText('line-120');
+  fireEvent.click(view.getByText('返回工作区'));
+  await view.findByText('展开全文');
+  expect(view.queryByText('line-120')).toBeNull();
+  fireEvent.click(view.getByText('展开全文'));
+  await view.findByText('line-120');
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenLastCalledWith('task', contextFile.path, expect.objectContaining({ scope: undefined }));
+});
+
 it('restores the exact review URL, synchronizes saved notes and hands off only on request', async () => {
   vi.mocked(api.roz.taskDetail).mockImplementation(async () => Response.json({
     task: { id: 'task', title: 'Task', cwd: '/repo', originThreadId: 'side' },

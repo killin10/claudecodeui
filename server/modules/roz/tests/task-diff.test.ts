@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import type { RozPresence, RozTaskDiff } from '../../../../shared/roz.js';
+import type { RozPresence, RozTaskDiff, RozTaskDiffFile } from '../../../../shared/roz.js';
 
 test('Web task diff is scoped, read-only and includes the complete task checkout', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'roz-diff-')));
@@ -74,6 +74,37 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.equal(res.headers.get('cache-control'), 'no-store');
     return await res.json() as RozTaskDiff;
   };
+  const fileQuery = (path: string, last = false) => '/file?path=' + encodeURIComponent(path) + (last ? '&scope=last_commit' : '');
+  const file = async (id: string, path: string, last = false) => {
+    const res = await get(id, '1', fileQuery(path, last));
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    return await res.json() as RozTaskDiffFile;
+  };
+  await t.test('file reads require ownership, a single canonical path and an allowed scope', async () => {
+    assert.equal((await get(task, '2', fileQuery('file'))).status, 404);
+    for (const path of ['', '/etc/passwd', '../private', 'sub/../file', './file', 'a//b', '.git/config', 'a\0b'])
+      assert.equal((await get('repo', '1', fileQuery(path))).status, 400, path);
+    for (const query of ['/file', '/file?path=file&path=x', '/file?path=file&ref=HEAD', '/file?path=file&scope=head',
+      '/file?path=file&scope=last_commit&scope=last_commit'])
+      assert.equal((await get('repo', '1', query)).status, 400, query);
+  });
+  await t.test('reads literal changed paths only, bounded and without symlink traversal or filters', async () => {
+    assert.deepEqual((await file(task, '-new [1].ts')).lines, ['unstaged']);
+    assert.deepEqual((await file(task, 'untracked')).lines, ['hello']);
+    assert.deepEqual((await file('repo', 'file')).lines, ['main only']);
+    assert.equal(existsSync(join(repo, 'ran-filter')), false);
+    const binary = await file('repo', 'bin');
+    assert.ok(binary.binary);
+    assert.deepEqual(binary.lines, []);
+    assert.ok((await file('repo', 'big')).truncated);
+    symlinkSync(home, join(repo, 'dirlink'));
+    for (const name of ['link', 'dirlink/private', '*', ':(glob)*', 'sub'])
+      assert.equal((await get('repo', '1', fileQuery(name))).status, 404, name);
+    writeFileSync(join(repo, '.gitignore'), 'secret\n');
+    writeFileSync(join(repo, 'secret'), 'ignored');
+    assert.equal((await get('repo', '1', fileQuery('secret'))).status, 404);
+  });
   await t.test('without files a delivery needs a worktree or two different recorded commits, not just cwd', async () => {
     const { taskEvents } = await import('../roz-events.js');
     db.exec(`INSERT INTO roz_timeline_entries(owner,subject_task_id,entry_kind,role,body) VALUES
@@ -277,6 +308,61 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
   assert.equal(changes(), initial);
 
   const record = db.prepare('UPDATE roz_tasks SET git_base_sha=?, git_head_sha=?, status=? WHERE id=?');
+  await t.test('pins both commit scopes, reads deletions from base and caps bytes and complete lines', async () => {
+    const root = mkdtempSync(join(home, 'files-'));
+    git(root, 'init', '-q', '-b', 'main');
+    const base = commit(root, 'keep');
+    git(root, 'rm', '-q', 'keep');
+    writeFileSync(join(root, 'added'), 'first\n\nlast');
+    writeFileSync(join(root, 'many'), 'line\n'.repeat(10_000));
+    writeFileSync(join(root, 'huge'), 'first\n' + 'x'.repeat(3_000_000));
+    writeFileSync(join(root, 'binary'), Buffer.from([0, 255]));
+    writeFileSync(join(root, 'nonutf8'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'changed');
+    const tip = git(root, 'rev-parse', 'HEAD');
+    insert.run('files', root, null);
+    record.run(base, tip, 'completed', 'files');
+    writeFileSync(join(root, 'added'), 'workspace');
+    writeFileSync(join(root, 'keep'), 'recreated');
+    assert.deepEqual((await file('files', 'added', true)).lines, ['first', '', 'last']);
+    assert.deepEqual((await file('files', 'keep', true)).lines, ['keep']);
+    commit(root, 'later');
+    assert.deepEqual((await file('files', 'added')).lines, ['first', '', 'last']);
+    assert.deepEqual((await file('files', 'keep')).lines, ['keep']);
+    assert.equal((await get('files', '1', fileQuery('added', true))).status, 404);
+    assert.equal((await get('files', '1', fileQuery('later'))).status, 404);
+    assert.equal((await file('files', 'binary')).binary, true);
+    assert.equal((await file('files', 'nonutf8')).binary, true);
+    const many = await file('files', 'many');
+    assert.ok(many.truncated && many.lines.length > 0 && many.lines.length < 10_000);
+    const huge = await file('files', 'huge');
+    assert.ok(huge.truncated);
+    assert.deepEqual(huge.lines, ['first']);
+    rmSync(join(root, 'later'));
+    record.run(null, null, 'running', 'files');
+    assert.deepEqual((await file('files', 'later')).lines, ['later']);
+  });
+  await t.test('reports the tail length without adding file contents to the default patch', async () => {
+    const root = mkdtempSync(join(home, 'tails-'));
+    git(root, 'init', '-q', '-b', 'main');
+    const name = 'line [1].ts';
+    const lines = Array.from({ length: 25 }, (_, i) => String(i + 1));
+    writeFileSync(join(root, name), lines.join('\n'));
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'base');
+    insert.run('tails', root, null);
+    lines[6] = 'modified';
+    writeFileSync(join(root, name), lines.join('\n'));
+    git(root, 'commit', '-qam', 'tip');
+    writeFileSync(join(root, name), lines.slice(0, 10).join('\n') + '\n');
+    const last = (await read('tails', '?scope=last_commit')).files[0];
+    assert.equal(last.newLines, 25);
+    assert.doesNotMatch(last.patch, /\n 11\n/);
+    assert.deepEqual((await file('tails', name, true)).lines, lines);
+    writeFileSync(join(root, name), ['added', ...lines].join('\n'));
+    assert.equal((await read('tails')).files[0].newLines, 26);
+  });
   await t.test('a task with no commits excludes later commits but still shows pending files', async () => {
     record.run(start, start, 'completed', 'old');
     const clean = await read('old');
@@ -324,6 +410,9 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.equal(diff.head, tip);
     assert.deepEqual(diff.files.map(f => f.path), ['file']);
     assert.match(diff.files[0].patch, /\+committed/);
+    assert.deepEqual((await file(task, 'file')).lines, ['committed']);
+    assert.equal((await get(task, '1', fileQuery('file', true))).status, 404);
+    assert.equal((await get(task, '1', fileQuery('big'))).status, 404);
     db.prepare('UPDATE roz_tasks SET worktree=? WHERE id=?').run(JSON.stringify({ ...binding, state: 'removed' }), task);
     assert.deepEqual(await read(task), diff);
     for (const invalid of [baseSha, 'a'.repeat(40), 'HEAD', git(repo, 'rev-parse', 'HEAD:file')]) {

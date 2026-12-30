@@ -219,17 +219,20 @@ function Editor({ note, existing, save, cancel }: { note: Note; existing: boolea
 }
 
 /** TaskDiffDrawer uses the side, line and snippet so a shifted patch never silently inherits a comment. */
-export function ReviewLine({ path, line, code, children, className }: {
-  path: string; line: number; code: string; children: ReactNode; className: string;
+export function ReviewLine({ path, before, after, raw }: {
+  path: string; before: number | null; after: number | null; raw: string;
 }) {
   const store = useContext(Notes);
   const { t } = useTranslation('roz');
+  const line = after ?? before!;
+  const code = raw.slice(0, 320);
   const anchor = JSON.stringify([path, line, code]);
-  return <><div className={className}>
-    {store ? <button type="button" aria-label={`${t('addNote')} · ${code[0] === '-' ? '−' : code[0]}${line}`}
-      onClick={() => store.start({ id: createClientToken(), anchor, source: { path, line, code }, body: '' })}>
-      <Plus size={15} /></button> : <span />}
-    {children}
+  return <><div className={`roz-diff-line ${code[0] === '+' ? 'add' : code[0] === '-' ? 'del' : ''}`}>
+    <button type="button" disabled={!store} aria-label={`${t('addNote')} · ${code[0] === '-' ? '−' : code[0]}${line}`}
+      onClick={() => store?.start({ id: createClientToken(), anchor, source: { path, line, code }, body: '' })}>
+      {store ? <Plus size={15} /> : <i />}<span>{before}</span><span>{after}</span>
+    </button>
+    <span>{raw[0]}</span><code>{raw.slice(1)}</code>
   </div>{store && <Cards anchor={anchor} />}</>;
 }
 

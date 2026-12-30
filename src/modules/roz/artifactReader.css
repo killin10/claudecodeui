@@ -154,21 +154,22 @@
 
 .roz-diff-line {
   display: grid;
-  grid-template-columns: 26px 4ch 4ch 3ch minmax(0, 1fr);
+  grid-template-columns: auto 3ch minmax(0, 1fr);
   padding-right: 6px;
   @apply font-mono text-xs leading-6;
 }
 
-.roz-diff-line > span {
-  @apply select-none text-end text-[11px] text-muted-foreground;
+.roz-diff-line > button {
+  grid-template-columns: 26px 5ch 5ch;
+  @apply grid h-6 select-none items-center rounded text-end text-[11px] text-muted-foreground;
 }
 
-.roz-diff-line > span:last-of-type { text-align: center; color: inherit; }
+.roz-diff-line > button svg { @apply justify-self-center text-primary; }
+.roz-diff-line:hover > button:not(:disabled), .roz-diff-line > button:focus-visible { @apply bg-primary/15 text-primary; }
+.roz-diff-line > span { @apply select-none text-center; }
 .roz-diff-line > code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .roz-diff-line.add { @apply bg-[#e1f7e8] text-green-800 dark:bg-[#163225] dark:text-green-200; }
 .roz-diff-line.del { @apply bg-[#ffeaeb] text-red-800 dark:bg-[#3e2328] dark:text-red-200; }
-.roz-diff-line > button { @apply grid size-6 place-items-center rounded text-primary; }
-.roz-diff-line:hover > button, .roz-diff-line > button:focus-visible { @apply bg-primary text-primary-foreground; }
 .roz-diff-line + .roz-note { @apply mx-3; }
 
 @media (max-width: 920px), (hover: none), (pointer: coarse) {

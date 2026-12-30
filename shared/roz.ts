@@ -407,7 +407,19 @@ export type RozTaskDiff = {
   baseline?: string;
   base?: string;
   truncated?: boolean;
-  files: Array<{ path: string; added: number; removed: number; patch: string; binary?: boolean; truncated?: boolean }>;
+  files: Array<{
+    path: string; added: number; removed: number; patch: string; binary?: boolean; truncated?: boolean;
+    /** Total new-side lines for patches whose final three context lines may not reach EOF. */
+    newLines?: number;
+  }>;
+};
+
+/** Read-only contents for one changed path. A truncated prefix includes only complete lines.
+ * Binary files have no lines. Deleted files use the old side of the comparison. */
+export type RozTaskDiffFile = {
+  lines: string[];
+  truncated?: boolean;
+  binary?: boolean;
 };
 
 //----------------- ROZ CONVERSATIONS ------------

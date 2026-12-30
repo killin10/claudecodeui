@@ -18,7 +18,7 @@ import { followups } from './roz-followups.service.js';
 import { RozError, rozStrings } from './roz-i18n.js';
 import { rozContext } from './roz-context-store.js';
 import { rozWorkspace } from './roz-workspace.js';
-import { readTaskDiff } from './roz-task-diff.js';
+import { readTaskDiff, readTaskDiffFile } from './roz-task-diff.js';
 import { previewCleanup } from './roz-cleanup.js';
 import { rozThreads } from './roz-threads.service.js';
 import { rozService } from './roz.service.js';
@@ -204,6 +204,14 @@ export function rozRouter() {
     if (Object.keys(req.query).some(key => key !== 'scope') || (scope !== undefined && scope !== 'last_commit'))
       throw new RozError('badRange', 400);
     res.set('Cache-Control', 'no-store').json(await readTaskDiff(task, scope));
+  }));
+  router.get('/tasks/:id/diff/file', asyncHandler(async (req, res) => {
+    const task = rozService.task(owner(req), String(req.params.id));
+    const { scope, path } = req.query;
+    if (Object.keys(req.query).some(key => key !== 'scope' && key !== 'path') ||
+        (scope !== undefined && scope !== 'last_commit') || typeof path !== 'string')
+      throw new RozError('badRange', 400);
+    res.set('Cache-Control', 'no-store').json(await readTaskDiffFile(task, path, scope));
   }));
   router.get('/tasks/:id/worktree/cleanup', asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await previewCleanup(owner(req), String(req.params.id)));

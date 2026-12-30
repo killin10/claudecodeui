@@ -76,6 +76,7 @@ describe('roz inspector locale coverage', () => {
     expect([...roz.keys()]).toEqual([...flatten(i18n.getResourceBundle('en', 'roz')).keys()]);
     for (const key of ['openSession', 'viewExecutionSession', 'viewReviewSession', 'inspectOnRight', 'observing', 'observer',
       'quoteLeft', 'fullPage', 'resizeInspector', 'closeRightPane', 'emptyProcess',
+      'diffExpandFile', 'diffChangesOnly', 'diffContextError', 'diffContextPartial',
       'instructionsHint', 'profileHint', 'memoryHint', 'memoryTopics', 'noTopics', 'topicName', 'topicBody',
       'contextConflict', 'reloadContext', 'newTopic', 'confirmTopicDelete', 'characters', 'interrupted']) {
       expect(roz.get(key)?.trim()).toBeTruthy();
@@ -90,7 +91,7 @@ describe('roz inspector locale coverage', () => {
       expect(text, key).toBeTruthy();
       if (locale !== 'en') expect(text, key).not.toBe(i18n.getResource('en', 'roz', key));
     }
-    for (const key of ['changedFilesCount', 'createdFilesCount', 'modifiedFilesCount']) {
+    for (const key of ['changedFilesCount', 'createdFilesCount', 'modifiedFilesCount', 'diffExpandLines', 'diffExpandUp', 'diffExpandDown']) {
       expect(placeholdersOf(roz.get(key) ?? '')).toEqual(['{{count}}']);
     }
     for (const key of ['tabs.chat', 'status.chatConnected', 'status.reconnecting',

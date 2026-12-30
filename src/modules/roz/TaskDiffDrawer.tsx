@@ -1,40 +1,161 @@
 import { FileCode2, FolderGit2, GitBranch, MessageSquareText } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useReviewScroll } from '@/modules/roz/hooks/useReviewScroll';
 import { ReviewLine } from '@/modules/roz/ReviewNotes';
 import { api, readApiJson } from '@/shared/api';
-import type { RozTaskDiff } from '@shared/roz';
+import type { RozTaskDiff, RozTaskDiffFile } from '@shared/roz';
 
 function Stats({ added, removed }: { added: number; removed: number }) {
   return <span className="inline-flex gap-2 font-mono"><span className="text-green-800 dark:text-green-300">+{added}</span>
     <span className="text-red-700 dark:text-red-300">−{removed}</span></span>;
 }
 
-// Count only lines inside hunks. File headers and Git's missing-newline marker have no line number.
-function Patch({ file }: { file: RozTaskDiff['files'][number] }) {
+const STEP = 20;
+type Gap = { before: number; start: number; end?: number; header?: string };
+type PatchRow = Gap | { raw: string; before?: number | null; after?: number | null };
+
+// Gap bounds are half-open, in new-file coordinates. Keep the old start too:
+// each preceding hunk can change the offset between the two sides.
+function parsePatch(file: RozTaskDiff['files'][number]) {
+  const rows: PatchRow[] = [];
+  const patch = file.patch.split('\n', 3001);
+  const partial = file.truncated || patch.length > 3000;
+  let before = 1, after = 1, inHunk = false, trailing = 0;
+  for (const raw of patch.slice(0, 3000)) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+    if (hunk) {
+      // For a zero-length side Git gives the preceding line, not the first line.
+      const old = Number(hunk[1]) + Number(hunk[2] === '0');
+      const next = Number(hunk[3]) + Number(hunk[4] === '0');
+      rows.push({ header: raw, before, start: after, end: next });
+      before = old;
+      after = next;
+      inHunk = true;
+      trailing = 0;
+    } else if (inHunk && /^[ +\-]/.test(raw)) {
+      rows.push({ raw, before: raw[0] === '+' ? null : before++, after: raw[0] === '-' ? null : after++ });
+      trailing = raw[0] === ' ' ? trailing + 1 : 0;
+    } else if (raw) {
+      rows.push({ raw });
+      trailing = 0;
+    }
+  }
+  // If the optional numstat failed, resolve a possible tail on first expansion.
+  if (trailing >= 3) rows.push({ before, start: after, end: file.newLines == null ? undefined : file.newLines + 1 });
+  return { rows, partial };
+}
+
+function Patch({ taskId, lastCommit, editing, file }: {
+  taskId: string; lastCommit: boolean; editing: boolean; file: RozTaskDiff['files'][number];
+}) {
   const { t } = useTranslation('roz');
-  const rows = file.patch.split('\n');
-  let old = 0, next = 0, inHunk = false;
+  const { rows, partial } = useMemo(() => parsePatch(file), [file]);
+  // Cache only the mounted file. Closing, changing file, task or scope unmounts this patch.
+  const [content, setContent] = useState<RozTaskDiffFile>();
+  // A failed read keeps the original patch interactive and can be retried.
+  const [request, setRequest] = useState<'loading' | 'failed'>();
+  // Each gap opens independently from either edge. Full view discards these offsets on collapse.
+  const [opened, setOpened] = useState<'all' | Record<number, { up: number; down: number }>>({});
+  const pending = useRef<AbortController>();
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function expand(gap?: Gap, direction: 'up' | 'down' = 'down') {
+    if (pending.current) return;
+    let loaded = content;
+    if (!loaded) {
+      const controller = new AbortController();
+      pending.current = controller;
+      setRequest('loading');
+      try {
+        const res = await api.roz.taskDiffFile(taskId, file.path, {
+          signal: controller.signal, scope: lastCommit ? 'last_commit' : undefined,
+        });
+        const data = await readApiJson<RozTaskDiffFile>(res);
+        if (controller.signal.aborted) return;
+        // Don't splice a newer working copy into a stale patch.
+        if (!data.binary) {
+          if (!data.truncated && file.newLines != null && file.newLines !== data.lines.length) throw new Error();
+          for (const row of rows) {
+            if (!('raw' in row) || !row.after || (data.truncated && row.after > data.lines.length)) continue;
+            if (data.lines[row.after - 1]?.replace(/\r$/, '') !== row.raw.slice(1).replace(/\r$/, '')) throw new Error();
+          }
+        }
+        loaded = data;
+        setContent(data);
+        setRequest(undefined);
+      } catch {
+        if (!controller.signal.aborted) setRequest('failed');
+        return;
+      } finally { pending.current = undefined; }
+    }
+    if (loaded.binary) return;
+    if (!gap) { setOpened('all'); return; }
+    // The first request can reveal that the prefix never reaches the next hunk.
+    if (direction === 'up' && (gap.end == null || gap.end > loaded.lines.length + 1)) return;
+    setOpened(current => {
+      if (current === 'all') return current;
+      const edges = current[gap.start] ?? { up: 0, down: 0 };
+      return { ...current, [gap.start]: { ...edges, [direction]: edges[direction] + STEP } };
+    });
+  }
+
+  const lines = content?.lines;
+  const limit = lines ? lines.length + 1 : Infinity;
+  const expandable = !file.binary && !partial && !content?.binary;
+  const gaps = rows.filter((row): row is Gap => 'start' in row && row.start < Math.min(row.end ?? limit, limit));
+  // Upward expansion is anchored to the actual hunk, never to the truncation point.
+  function gapWindow(gap: Gap) {
+    const end = Math.min(gap.end ?? limit, limit);
+    const edges = opened === 'all' ? undefined : opened[gap.start];
+    const left = Math.min(end, gap.start + (edges?.down ?? 0));
+    const up = end === gap.end ? edges?.up ?? 0 : 0;
+    const right = opened === 'all' ? left : Math.max(left, end - up);
+    return { end, left, right, remaining: right - left };
+  }
+  const full = gaps.length > 0 && gaps.every(gap => gapWindow(gap).remaining === 0);
+  const disabled = editing || request === 'loading';
+  const action = 'rounded px-2 py-1 font-medium text-primary hover:bg-primary/10 disabled:opacity-50';
+
+  function renderGap(gap: Gap) {
+    const { start, header, before } = gap;
+    const { end, left, right, remaining } = gapWindow(gap);
+    function context(from: number, to: number) {
+      return lines?.slice(from - 1, to - 1).map((line, i) =>
+        <ReviewLine key={from + i} path={file.path} before={before + from + i - start} after={from + i} raw={' ' + line} />);
+    }
+    return <>
+      {context(start, left)}
+      {expandable && remaining > 0 && <div className="flex flex-wrap gap-2 border-y border-primary/10 bg-primary/5 px-1 py-0.5">
+        {remaining <= STEP ? <button type="button" className={action} disabled={disabled}
+          onClick={() => void expand(gap)}>{t('diffExpandLines', { count: remaining })}</button> : <>
+          {(start > 1 || end !== gap.end) && <button type="button" className={action} disabled={disabled}
+            onClick={() => void expand(gap, 'down')}>{t('diffExpandDown', { count: STEP })}</button>}
+          {header && end === gap.end && <button type="button" className={action} disabled={disabled}
+            onClick={() => void expand(gap, 'up')}>{t('diffExpandUp', { count: STEP })}</button>}
+        </>}
+      </div>}
+      {context(right, end)}
+      {header && (!full || end !== gap.end) && <div className="break-all bg-primary/10 px-3 py-1.5 font-mono text-primary">{header}</div>}
+    </>;
+  }
+
   return <section className="overflow-hidden rounded-lg border">
-    <h3 className="break-all bg-muted/50 px-3 py-2 font-mono font-semibold">{file.path}</h3>
-    {file.binary ? <p className="p-3">{t('binaryFile')}</p> : rows.slice(0, 3000).map((raw, index) => {
-      const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-      if (hunk) {
-        old = Number(hunk[1]); next = Number(hunk[2]); inHunk = true;
-        return <div key={index} className="break-all bg-primary/10 px-3 py-1.5 font-mono text-primary">{raw}</div>;
-      }
-      if (!inHunk || !/^[ +\-]/.test(raw)) return raw && <div key={index} className="break-all px-3 font-mono text-muted-foreground">{raw}</div>;
-      const sign = raw[0];
-      const before = sign === '+' ? null : old++;
-      const after = sign === '-' ? null : next++;
-      return <ReviewLine key={index} path={file.path} line={after ?? before!} code={raw.slice(0, 320)}
-        className={`roz-diff-line ${sign === '+' ? 'add' : sign === '-' ? 'del' : ''}`}>
-        <span>{before}</span><span>{after}</span><span>{sign}</span><code>{raw.slice(1)}</code>
-      </ReviewLine>;
+    <h3 className="flex items-center gap-2 bg-muted/50 px-3 py-2 font-semibold">
+      <span className="min-w-0 flex-1 break-all font-mono">{file.path}</span>
+      {expandable && gaps.length > 0 && <button type="button" className={action + ' shrink-0'} disabled={disabled}
+        onClick={() => full ? setOpened({}) : void expand()}>{t(full ? 'diffChangesOnly' : 'diffExpandFile')}</button>}
+    </h3>
+    {request && <p role="status" className="p-3 text-muted-foreground">{t(request === 'loading' ? 'common:status.loading' : 'diffContextError')}</p>}
+    {content?.truncated && <p role="status" className="p-3 text-amber-800 dark:text-amber-300">{t('diffContextPartial')}</p>}
+    {(file.binary || content?.binary) && <p className="p-3">{t('binaryFile')}</p>}
+    {!file.binary && rows.map((row, index) => {
+      if ('start' in row) return <Fragment key={index}>{renderGap(row)}</Fragment>;
+      if (row.before === undefined) return <div key={index} className="break-all px-3 font-mono text-muted-foreground">{row.raw}</div>;
+      return <ReviewLine key={index} path={file.path} before={row.before} after={row.after!} raw={row.raw} />;
     })}
-    {(file.truncated || rows.length > 3000) && <p className="p-3 text-amber-800 dark:text-amber-300">{t('partialDiff')}</p>}
+    {partial && <p className="p-3 text-amber-800 dark:text-amber-300">{t('partialDiff')}</p>}
   </section>;
 }
 
@@ -126,7 +247,7 @@ export function TaskDiffDrawer({ taskId, editing, standalone, lastCommit, path, 
             </button>)}
           </div>
         </div>
-        <div className="roz-diff-patch"><Patch key={file.path} file={file} /></div>
+        <div className="roz-diff-patch"><Patch key={file.path} file={file} taskId={taskId} lastCommit={lastCommit} editing={editing} /></div>
       </>}
     </div>
   </div>;
