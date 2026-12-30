@@ -527,18 +527,31 @@ export const rozRunsDb = {
       FROM roz_runs WHERE owner=? AND task_id=?`).get(owner, taskId) as { runCount: number; openRuns: number };
   },
 
-  // Restrict the summary source to event kinds and counts. Event bodies may include
-  // questions, and even the error column can contain raw provider output.
+  // Page runs, not joined events. Never select input, capability or raw tool statistics.
   readRunIndex(owner: number, taskId: string, page: { limit: number; beforeRun?: string }) {
     const { sql, args } = taskRunPage(owner, taskId, page);
-    return getConnection().prepare(`SELECT id, state, created_at AS createdAt, started_at AS startedAt, finished_at AS finishedAt,
-      (SELECT e.role FROM roz_timeline_entries e WHERE e.owner=roz_runs.owner AND e.subject_task_id=roz_runs.task_id
-        AND e.run_id=roz_runs.id AND e.entry_kind='task_event' ORDER BY e.id DESC LIMIT 1) AS event,
-      (SELECT count(*) FROM roz_artifacts a WHERE a.task_id=roz_runs.task_id AND a.run_id=roz_runs.id) AS artifacts
-      ${sql}`).all(...args) as Array<{
-        id: string; state: RozRun['state']; createdAt: string; startedAt: string | null; finishedAt: string | null;
-        event: string | null; artifacts: number;
-      }>;
+    return getConnection().prepare(`SELECT r.id, r.state, r.revision, b.role, r.session_id AS sessionId,
+      r.provider, r.model, r.error, r.created_at AS createdAt, r.started_at AS startedAt, r.finished_at AS finishedAt,
+      r.scheduled_for AS scheduledFor, tr.id AS triggerId, tr.kind AS triggerKind,
+      (SELECT COUNT(*) FROM roz_sensor_events se WHERE se.run_id=r.id AND se.trigger_id=tr.id) AS sensorEventCount,
+      (SELECT COUNT(*) FROM roz_artifacts a WHERE a.task_id=r.task_id AND a.run_id=r.id) AS artifactCount,
+      (SELECT json_group_array(json_object('kind',role,'body',body,'createdAt',created_at)) FROM (
+        SELECT e.role, e.body, e.created_at FROM roz_timeline_entries e
+        WHERE e.owner=r.owner AND e.subject_task_id=r.task_id AND e.run_id=r.id AND e.entry_kind='task_event'
+          AND e.role IN ('progress','question','delivery','issue')
+        ORDER BY e.id DESC LIMIT 10
+      )) AS eventsJson
+      FROM (SELECT id, owner, task_id, seq, revision, roz_session_id, session_id, trigger_id, scheduled_for,
+        state, provider, model, error, created_at, started_at, finished_at ${sql}) r
+      LEFT JOIN roz_sessions b ON b.id=r.roz_session_id AND b.owner=r.owner AND b.task_id=r.task_id
+      LEFT JOIN roz_triggers tr ON tr.id=r.trigger_id AND tr.owner=r.owner AND tr.task_id=r.task_id
+      ORDER BY r.seq DESC, r.created_at DESC, r.id DESC`).all(...args) as Array<
+        Pick<RozRun, 'id' | 'state' | 'revision' | 'provider' | 'model' | 'error'> & {
+          role: RozRun['role'] | null; sessionId: string | null; scheduledFor: string | null;
+          createdAt: string; startedAt: string | null; finishedAt: string | null;
+          triggerId: string | null; triggerKind: string | null; sensorEventCount: number;
+          artifactCount: number; eventsJson: string;
+        }>;
   },
 
   listTaskRuns(owner: number, taskId: string, page?: { limit: number; beforeRun?: string }): RozDetail['runs'] {

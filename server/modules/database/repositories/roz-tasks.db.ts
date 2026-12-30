@@ -81,6 +81,17 @@ const SHOW_EXECUTOR_SESSION = `b.is_current=1 OR NOT EXISTS (
   SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron' AND tr.enabled=1
 )`;
 
+// Keep API key diagnostics and the task inspector on the same session, including cron resets.
+const latestExecutor = (field: 'session_id' | 'state') => `(SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.${field} END
+  FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+  WHERE r.task_id=t.id AND r.owner=t.owner AND b.owner=t.owner AND b.task_id=t.id AND b.role='executor'
+  AND r.session_id IS NOT NULL ORDER BY r.seq DESC, r.created_at DESC, r.id DESC LIMIT 1)`;
+
+const latestSessions = `${latestExecutor('session_id')} AS latestSessionId,
+  (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
+    WHERE r.task_id=t.id AND r.owner=t.owner AND b.owner=t.owner AND b.task_id=t.id AND b.role='reviewer'
+    AND r.session_id IS NOT NULL ORDER BY r.seq DESC, r.created_at DESC, r.id DESC LIMIT 1) AS latestReviewSessionId`;
+
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thread_id AS originThreadId,
   ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
@@ -88,13 +99,7 @@ const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thre
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron'
     AND tr.enabled=1 AND tr.sensor_state IS NOT NULL) AS sensorBound,
-  (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.session_id END
-    FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
-    WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='executor'
-    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionId,
-  (SELECT r.session_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
-    WHERE r.task_id=t.id AND r.owner=t.owner AND b.role='reviewer'
-    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestReviewSessionId,
+  ${latestSessions},
   (SELECT b.role FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id=t.id AND r.owner=t.owner AND r.state='active'
     AND r.session_id IS NOT NULL LIMIT 1) AS activeSessionRole,
@@ -132,10 +137,7 @@ const ROZ_TASK_PROJECTION_SQL = taskProjection(false);
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
 const displayProjection = (slim: boolean) => `${taskProjection(slim)},
-  (SELECT CASE WHEN ${SHOW_EXECUTOR_SESSION} THEN r.state END
-    FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
-    WHERE r.task_id = t.id AND r.owner = t.owner AND b.role='executor'
-    AND r.session_id IS NOT NULL ORDER BY r.seq DESC LIMIT 1) AS latestSessionRunState,
+  ${latestExecutor('state')} AS latestSessionRunState,
   (SELECT i.timeline_entry_id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
@@ -356,7 +358,7 @@ export const rozTasksDb = {
     return tasks;
   },
 
-  // Restricted API key reads must not select task inputs, paths, prompts or artifact bodies.
+  // Keep task inputs, workspace configuration and artifact bodies out of API key queries.
   readTaskIndex(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number) {
     return getConnection().prepare(`SELECT t.id, roz_read_title(t.title) AS title, t.status, t.updated
       ${taskSearch('roz_read_title(t.title)', 't.deletion=0')}`)
@@ -364,10 +366,13 @@ export const rozTasksDb = {
   },
 
   readTaskStatus(owner: number, id: string) {
-    return getConnection().prepare(`SELECT id, revision, status,
-      EXISTS(SELECT 1 FROM roz_interactions i WHERE i.owner=t.owner AND i.task_id=t.id AND i.status='pending') AS pending
-      FROM roz_tasks t WHERE owner=? AND id=? AND deletion=0`).get(owner, id) as
-      (Pick<RozTask, 'id' | 'revision' | 'status'> & { pending: number }) | undefined;
+    return getConnection().prepare(`SELECT t.id, t.revision, t.status, t.updated, t.summary,
+      ${latestSessions}, ${latestExecutor('state')} AS latestSessionRunState,
+      (SELECT i.prompt FROM roz_interactions i WHERE i.owner=t.owner AND i.task_id=t.id AND i.status='pending'
+        ORDER BY i.rowid DESC LIMIT 1) AS question
+      FROM roz_tasks t WHERE t.owner=? AND t.id=? AND t.deletion=0`).get(owner, id) as
+      (Pick<RozTask, 'id' | 'revision' | 'status' | 'updated' | 'summary' | 'latestSessionId' |
+        'latestReviewSessionId' | 'latestSessionRunState'> & { question: string | null }) | undefined;
   },
 
   readArtifactIndex(owner: number, id: string) {

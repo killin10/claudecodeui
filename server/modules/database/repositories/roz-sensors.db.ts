@@ -22,6 +22,18 @@ type Trigger = {
 
 /** Roz Sensor scheduler and Web controls use the caller's SQLite transaction, never a process-local cursor. */
 export const rozSensorsDb = {
+  // Diagnostics need retained checks, not the command, cursor, lease or external payload.
+  readSensorHistory(owner: number, taskId: string) {
+    return getConnection().prepare(`SELECT id, json_extract(sensor_state,'$.failures') AS failures,
+      json_extract(sensor_state,'$.alerted') AS alerted,
+      CASE WHEN json_type(sensor_state,'$.recent')='array'
+        THEN json_extract(sensor_state,'$.recent') ELSE '[]' END AS recent
+      FROM roz_triggers WHERE owner=? AND task_id=? AND kind='cron' AND json_valid(sensor_state)
+      ORDER BY enabled DESC, rowid DESC`).all(owner, taskId) as Array<{
+        id: string; failures: number; alerted: number; recent: string;
+      }>;
+  },
+
   sensorTriggers(owner: number, taskId: string | null, includeStopped = false) {
     return getConnection().prepare(`SELECT ${projection} FROM roz_triggers tr
       WHERE tr.owner=? AND (? IS NULL OR tr.task_id=?) AND tr.kind='cron' AND (tr.enabled=1 OR ?)

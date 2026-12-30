@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
@@ -11,6 +12,7 @@ import {
   fingerprint,
   invalid as invalidArgument,
   readCursor,
+  redactSessionText,
   nextScheduleTime,
   rozProviders,
   scheduleTiming,
@@ -25,7 +27,7 @@ import {
 
 import {
   ROZ_NAME_LIMIT, DEFAULT_ROZ_AUXILIARY, DEFAULT_ROZ_CONSOLIDATION, DEFAULT_ROZ_DIGEST,
-  inheritedPermissionMode, matchesTaskScope, type RozTaskPage, type RozTaskScope, type RozSensorBatch,
+  inheritedPermissionMode, matchesTaskScope, type RozTaskPage, type RozTaskScope, type RozSensorBatch, type RozSensorCheck,
 } from '../../../shared/roz.js';
 import type { RozTextKey } from '../../../shared/i18n/roz/index.js';
 
@@ -848,7 +850,52 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset, threadId, view);
 }
 
-// The API key surface projects only public metadata, never detail(), task DTOs or raw reports.
+// Match sensitive names, not arbitrary business keys like event_key. Consume
+// just one quoted or unquoted value so adjacent JSON and log fields survive.
+const credentialName = /(?:authorization|cookie|_pass|password|passwd|secret|token|api[ _-]?key|access[_-]?key(?:[_-]?id)?|(?:private|signing|secret|encryption|auth)[_-]?key|credential|capability|database_url|\bauth)s?(?:_file)?/;
+const separator = /\\?["']?[ \t]*(?:[:=]|：(?=[ \t]*[\w"']))[ \t]*/;
+const credentialFlag = /--(?:[\w-]+-)?(?:token|secret|password|api-key|cookie|credential)[ \t]+/;
+const credentialValue = /"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|\[REDACTED\]|[^\s,;}"']+/;
+const assignedCredential = new RegExp(
+  `(${credentialName.source}${separator.source}|${credentialFlag.source})(${credentialValue.source})`, 'gi',
+);
+
+// Provider errors and task reports are free text. Scrub before clipping, preserving
+// ordinary paths, URLs, stack traces and subsequent lines of the diagnostic.
+function diagnosticText(value: string) {
+  const plain = stripVTControlCharacters(value)
+    .replace(/[\p{Cc}\p{Cf}]/gu, char => '\n\r\t'.includes(char) ? char : '');
+  const text = redactSessionText(plain)
+    .replace(/\bck_[\w-]+|\b[a-f\d]{64}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\b(?:github_pat_|glpat-|xox[baprs]-)[\w-]+/gi, '[REDACTED]')
+    .replace(/(\b[a-z][\w+.-]{0,31}:\/\/)[^/\s@]+@/gi, '$1[REDACTED]@')
+    // Raw auth and cookie headers may carry several values. Quoted fields are handled below.
+    .replace(/(\b(?:authorization|(?:set-)?cookie)[ \t]*[:=][ \t]*)(?!["'\s])[^\r\n]+/gi, '$1[REDACTED]')
+    .replace(/\bCookie[ \t]+[\w.-]+=[^\r\n]+/gi, '[REDACTED]')
+    .replace(/^[ \t]*(?:x-api-key|API_KEY)[ \t]+[\w.+/-]+[ \t]*$/gim, '[REDACTED]')
+    .replace(/\bBasic[ \t]+([a-z\d+/]+={0,2})/gi, (match, token: string) =>
+      token.length >= 16 || Buffer.from(token, 'base64').includes(':') ? '[REDACTED]' : match)
+    .replace(assignedCredential, (match, prefix: string, value: string) => {
+      if (/^(true|false|null)$/i.test(value)) return match;
+      const quote = /^["']/.test(value) ? value[0] : '';
+      return prefix + quote + '[REDACTED]' + quote;
+    });
+  return text.length <= 4096 ? text : text.slice(0, 4095).replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
+
+// Failed and no-op checks have no run. Keep them on the task, and only match
+// a queued check to the exact trigger and run it created.
+function readSensorHistory(owner: number, id: string) {
+  return rozDb.readSensorHistory(owner, id).map(row => {
+    const checks: RozSensorCheck[] = JSON.parse(row.recent);
+    const recent = checks.slice(0, 20).filter(check => typeof check?.reason === 'string')
+      .map(({ at, durationMs, status, reason, newEvents, runId }) => ({
+        at, durationMs, status, reason: diagnosticText(reason), newEvents, runId,
+      }));
+    return { triggerId: row.id, sensor: { failures: row.failures, alerted: Boolean(row.alerted), recent } };
+  });
+}
+
+// API keys get explicit projections, never detail(), raw task DTOs or run inputs.
 function readTaskIndex(owner: number, filters: Record<string, unknown>, limit: number, token?: string) {
   const args = taskFilters(filters);
   const scope = fingerprint(['roz-tasks', owner, ...args]);
@@ -866,7 +913,10 @@ function readTaskStatus(owner: number, id: string) {
     const row = rozDb.readTaskStatus(owner, id) ?? invalid('taskMissing', 404);
     const { runCount, openRuns } = rozDb.taskRunStats(owner, id);
     return {
-      id, revision: row.revision, status: row.status, pendingInput: Boolean(row.pending),
+      id, revision: row.revision, status: row.status, updated: row.updated, pendingInput: row.question !== null,
+      summary: diagnosticText(row.summary), question: diagnosticText(row.question ?? ''),
+      latestSessionId: row.latestSessionId, latestSessionRunState: row.latestSessionRunState,
+      latestReviewSessionId: row.latestReviewSessionId, sensor: readSensorHistory(owner, id)[0]?.sensor ?? null,
       progress: { runCount, openRuns },
       artifacts: rozDb.readArtifactIndex(owner, id).map(({ id, title, version }) => ({ id, title, version })),
       link: '/roz/tasks/' + encodeURIComponent(id),
@@ -878,16 +928,19 @@ function readRunIndex(owner: number, id: string, limit: number, beforeRun?: stri
   return getConnection().transaction(() => {
     if (!rozDb.readTaskStatus(owner, id)) invalid('taskMissing', 404);
     const rows = rozDb.readRunIndex(owner, id, { limit: limit + 1, beforeRun });
-    const items = rows.slice(0, limit).map(({ id, state, createdAt, startedAt, finishedAt, event, artifacts }) => {
-      let summary = 'No report';
-      switch (event) {
-        case 'delivery': summary = 'Result delivered'; break;
-        case 'question': summary = 'Input requested'; break;
-        case 'progress': summary = 'Progress reported'; break;
-        case 'issue': summary = 'Issue reported'; break;
-      }
-      if (artifacts) summary += ` (${artifacts} artifacts)`;
-      return { id, state, createdAt, startedAt, finishedAt, summary };
+    const sensors = readSensorHistory(owner, id);
+    const items = rows.slice(0, limit).map(row => {
+      const reports: Array<{ kind: string; body: string; createdAt: string }> = JSON.parse(row.eventsJson);
+      const events = reports.map(({ kind, body, createdAt }) => ({ kind, body: diagnosticText(body), createdAt }));
+      const sensor = sensors.find(s => s.triggerId === row.triggerId)?.sensor;
+      return {
+        id: row.id, runId: row.id, state: row.state, status: row.state, revision: row.revision,
+        role: row.role, sessionId: row.sessionId, provider: row.provider, model: diagnosticText(row.model),
+        triggerKind: row.triggerKind, scheduledFor: row.scheduledFor,
+        createdAt: row.createdAt, startedAt: row.startedAt, finishedAt: row.finishedAt,
+        error: diagnosticText(row.error), summary: events[0]?.body ?? '', events, artifactCount: row.artifactCount,
+        sensorEventCount: row.sensorEventCount, probe: sensor?.recent.find(check => check.runId === row.id) ?? null,
+      };
     });
     return { items, beforeRun: rows.length > limit ? items[limit - 1].id : null };
   })();

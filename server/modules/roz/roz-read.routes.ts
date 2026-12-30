@@ -10,21 +10,10 @@ function identifier(value: unknown) {
   return value;
 }
 
-// Existing keys do not gain access implicitly. Reject a malformed list in full
-// and never log the value: the operator may have pasted a secret instead of an ID.
-function readKeyIds() {
-  const ids = (process.env.CLOUDCLI_ROZ_READ_KEY_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean);
-  if (ids.some(id => !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))) {
-    console.warn('[Roz] Invalid CLOUDCLI_ROZ_READ_KEY_IDS. Use unquoted, comma-separated positive key IDs. Roz API key reads are disabled.');
-    return new Set<string>();
-  }
-  return new Set(ids);
-}
-
-/** fork-bootstrap mounts only these reads for explicitly authorized per-user API keys. */
+/** fork-bootstrap mounts only these reads for authenticated per-user API keys. */
 export function rozReadRouter() {
   const router = express.Router();
-  router.use(createAutomationAuthMiddleware({ localsKey: 'owner', readOnlyKeyIds: readKeyIds() }));
+  router.use(createAutomationAuthMiddleware({ localsKey: 'owner', recordUse: false }));
   router.get('/tasks', (req, res) => {
     const input = fields(req.query, ['search', 'status', 'since', 'until', 'maxItems', 'startingToken']);
     const filters = {

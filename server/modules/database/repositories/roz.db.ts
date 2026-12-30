@@ -753,7 +753,7 @@ function renameLegacyRozStorage(db: Database) {
   }
 }
 
-// Only labels are eligible for API key reads. Drop the entire label on a match:
+// Label search and display must agree. Drop the entire label on a match:
 // a quoted path, for example, may contain spaces and continue beyond the first word.
 function readTitle(title: string) {
   const hidden = '[REDACTED]';

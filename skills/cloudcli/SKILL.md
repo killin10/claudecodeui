@@ -33,7 +33,7 @@ cloudcli session submission show --session-id SESSION_ID --submission-id SUBMISS
 
 ## Roz 任务
 
-只读查询自己的任务。可在列表命令加 `--search TITLE` 按标题筛选，再用任务 ID 查详情和运行记录。
+有效的用户 API key 只能读取本人名下的 Roz 任务。可在列表命令加 `--search TITLE` 按标题筛选，再用任务 ID 查详情和运行记录。
 
 ```sh
 cloudcli roz task list --max-items 10
@@ -41,7 +41,9 @@ cloudcli roz task show --task-id TASK_ID
 cloudcli roz task runs --task-id TASK_ID --max-items 10
 ```
 
-服务端默认关闭 Roz 读取。管理员须将指定用户 API key 的**数字 ID**（不是密钥值）加入服务端 `CLOUDCLI_ROZ_READ_KEY_IDS`。有效密钥没有授权时返回 HTTP 403，CLI 退出码为 4。此时停止并请管理员核对授权，不擅自更改配置。Roz 只读不代表该 key 对普通会话也只读。详见对应版本源码仓的 `docs/roz-cli.md`。
+排查异常时，先用 `show` 查看 `summary`、待答的 `question` 和 `latestSessionId`。用 `runs --output table` 快速定位失败时间和会话，再用默认 JSON 查看 `error` 和 `events` 里的汇报正文。没有新运行时，检查 `show` 的 `sensor.recent`，探针失败不会创建运行记录。
+
+密钥缺失、无效或已停用时，先核对凭据（HTTP 401，CLI 退出码 4）。Roz 只读不代表该 key 对普通会话也只读。详见对应版本源码仓的 `docs/roz-cli.md`。
 
 设置定时任务、续办、审批或交付请回到 Roz 主会话或任务页面。Agent 通过受角色和本次运行授权约束的 Roz MCP 操作，不用普通会话的 `send` 代替续办。
 

@@ -25,7 +25,9 @@ test('bundled Skill examples parse against the live CLI families', () => {
   assert.equal(data.name, 'cloudcli');
   assert.ok(typeof data.description === 'string' && data.description.trim());
   assert.doesNotMatch(doc, /sh-cloudcli|sh-agent-workspace|\/(Users|home)\/|\bschedule\b/i);
-  assert.match(doc, /CLOUDCLI_ROZ_READ_KEY_IDS/);
+  assert.match(doc, /有效的用户 API key/);
+  assert.match(doc, /latestSessionId/);
+  assert.match(doc, /events/);
   const sessions = new Set<string>();
   const roz = new Set<string>();
   for (const [, block] of doc.matchAll(/```(?:sh|bash)\n([\s\S]*?)```/g)) {

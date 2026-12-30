@@ -11,18 +11,18 @@ export const ROZ_COMMAND_FAMILY: CliCommandFamily = {
     },
     'task show': {
       options: ['task-id'], required: ['task-id'],
-      description: 'Show revision, progress, pending input, artifact index and link.',
+      description: 'Show status, latest session, summary, pending question, artifacts and recent sensor checks.',
     },
     'task runs': {
       options: ['task-id', 'before-run', 'max-items', 'starting-token'], required: ['task-id'],
-      description: 'List runs newest first with timing, state and report outcome.',
+      description: 'List runs newest first with timing, role, sessionId, trigger, error, events and probe.',
     },
   },
   booleans: [],
   listQueryKeys: ['search', 'status', 'since', 'until', 'starting-token'],
   helpLines: [
-    'Read-only. Disabled by default. The server must list the numeric key ID in CLOUDCLI_ROZ_READ_KEY_IDS.',
-    'Use the ID from authenticated Settings (GET /api/settings/api-keys), not the secret value.',
+    'Read-only. A valid user API key can read your own tasks only.',
+    'Use --output table for a brief overview or --output json for diagnostic text.',
     'Search: --search matches visible titles. --query filters results locally.',
     'Runs: --before-run <run ID> can replace --starting-token to read older runs.',
   ],
@@ -42,8 +42,21 @@ export const ROZ_COMMAND_FAMILY: CliCommandFamily = {
     const task = '/tasks/' + encodeURIComponent(String(options['task-id']));
     switch (command) {
       case 'task list': return context.list('/tasks', options);
-      case 'task show': return context.request('GET', task);
-      case 'task runs': return context.list(task + '/runs', options, 'beforeRun');
+      case 'task show': {
+        const row = await context.request('GET', task);
+        if (options.output !== 'table' || options.query) return row;
+        return { revision: row.revision, status: row.status, latestSessionId: row.latestSessionId,
+          state: row.latestSessionRunState, detail: row.question || row.summary };
+      }
+      case 'task runs': {
+        const page = await context.list(task + '/runs', options, 'beforeRun');
+        if (options.output !== 'table' || options.query) return page;
+        return page.items.map(item => {
+          const row = item as Record<string, unknown>;
+          return { createdAt: row.createdAt, status: row.status ?? row.state, role: row.role,
+            sessionId: row.sessionId, detail: row.error || row.summary };
+        });
+      }
       default: return context.fail('INVALID_COMMAND', command);
     }
   },

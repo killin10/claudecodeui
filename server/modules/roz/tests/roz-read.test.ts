@@ -7,7 +7,7 @@ import express from 'express';
 
 import { apiKeysDb, closeConnection, getConnection, initializeDatabase } from '@/modules/database/index.js';
 
-test('Roz API keys can only read scoped task metadata', async t => {
+test('Roz API keys read scoped task diagnostics without database writes', async t => {
   process.env.DATABASE_PATH = ':memory:';
   await initializeDatabase();
   t.after(closeConnection);
@@ -16,43 +16,44 @@ test('Roz API keys can only read scoped task metadata', async t => {
   db.exec(`
     INSERT INTO users(username,password_hash) VALUES ('one','x'), ('two','x');
     INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,summary,cwd,status) VALUES
-      ('mine',1,'Release','private requirement','criteria',0,'m',200,'private question','/Users/private','waiting'),
+      ('mine',1,'Release','private requirement','criteria',0,'m',200,'等待确认','/Users/private','waiting'),
       ('old',1,'Earlier release','private','',0,'m',100,'','','completed'),
       ('foreign',2,'Other','private','',0,'m',300,'','','completed'),
       ('gone',1,'Deleted','private','',0,'m',400,'','','completed');
     UPDATE roz_tasks SET deletion=2 WHERE id='gone';
-    INSERT INTO roz_interactions(id, owner, task_id, prompt) VALUES ('q',1,'mine','private question');
+    INSERT INTO roz_interactions(id, owner, task_id, prompt) VALUES ('q',1,'mine','是否重试？');
     INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES
       ('a','mine',1,'Index','private artifact'),('b','foreign',1,'Other index','other body'),
       ('c','mine',2,'/Users/private/report','body');
+    INSERT INTO sessions(session_id,provider,user_id) VALUES ('chat','pi',1);
+    INSERT INTO roz_triggers(id,owner,task_id,spec_json,sensor_state) VALUES
+      ('watch',1,'mine','{"sensor":{"command":["private command"]}}',
+       '{"cursor":{"private":1},"lease":{"id":"private lease"},"failures":1,"alerted":true,"recent":[
+        {"at":"2026-01-02","durationMs":30,"status":"error","reason":"BAD_EXIT","newEvents":0},
+        {"at":"2026-01-01","durationMs":20,"status":"queued","reason":"new_events","newEvents":1,"runId":"b"}]}');
     INSERT INTO roz_sessions(id,owner,task_id,model,directory,report_token) VALUES ('s',1,'mine','m','/private','secret');
     INSERT INTO roz_runs(id,seq,owner,task_id,revision,roz_session_id,model,input,error,capability,state,created_at) VALUES
-      ('a',1,1,'mine',1,'s','m','private input','private error','secret','failed','2026-01-01'),
+      ('a',1,1,'mine',1,'s','m','private input','连接失败：ECONNREFUSED /tmp/run.sock','secret','failed','2026-01-01'),
       ('b',1,1,'mine',1,'s','m','private input','','secret','succeeded','2026-01-01');
+    UPDATE roz_runs SET session_id='chat', trigger_id='watch', scheduled_for='2026-01-01',
+      started_at='2026-01-01T00:00:01Z', finished_at='2026-01-01T00:00:02Z' WHERE id='b';
+    INSERT INTO roz_sensor_events VALUES ('watch','private-key','b',1000);
     INSERT INTO roz_timeline_entries(owner,subject_task_id,run_id,entry_kind,role,body) VALUES
-      (1,'mine','b','task_event','question','private question'),
+      (1,'mine','b','task_event','progress','正在部署'),
+      (1,'mine','b','task_event','question','是否重试？'),
+      (1,'mine','a','task_event','issue','服务不可用'),
+      (1,'old','b','task_event','delivery','private old'),
+      (1,'mine','b','message','user','private message'),
       (2,'foreign','b','task_event','delivery','private other');
   `);
   const key = apiKeysDb.createApiKey(1, 'reader');
   const other = apiKeysDb.createApiKey(2, 'reader');
   const ordinary = apiKeysDb.createApiKey(1, 'ordinary');
-  process.env.CLOUDCLI_ROZ_READ_KEY_IDS = `, ${key.id}, ,${other.id},`;
   // Exercise the real mount points: a user key alone cannot enter the Web router.
   // eslint-disable-next-line boundaries/no-unknown
   const { mountForkAuthenticatedRoutes, mountForkPublicRoutes } = await import('../../../fork-bootstrap.js');
   const app = express();
   mountForkPublicRoutes(app, []);
-  const { rozReadRouter } = await import('../roz-read.routes.js');
-  delete process.env.CLOUDCLI_ROZ_READ_KEY_IDS;
-  app.use('/default', rozReadRouter());
-  const warn = t.mock.method(console, 'warn', () => {});
-  for (const value of ['"1,2"', '0', '-1', '1.5', '9007199254740992', key.apiKey]) {
-    process.env.CLOUDCLI_ROZ_READ_KEY_IDS = key.id + ',' + value;
-    app.use('/invalid-' + warn.mock.callCount(), rozReadRouter());
-  }
-  delete process.env.CLOUDCLI_ROZ_READ_KEY_IDS;
-  const warnings = warn.mock.calls.map(call => call.arguments.join(' '));
-  warn.mock.restore();
   mountForkAuthenticatedRoutes(app, (_req, res) => { res.sendStatus(401); }, []);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -62,14 +63,8 @@ test('Roz API keys can only read scoped task metadata', async t => {
     fetch(url + '/api/roz-read/v1' + path, { method, headers: { 'x-api-key': apiKey } });
   const changes = () => db.prepare('SELECT total_changes()').pluck().get();
   const initial = changes();
-  await t.test('default and malformed grants deny valid keys without logging configured secrets', async () => {
-    assert.equal(warnings.length, 6);
-    assert.ok(warnings.every(message => message.includes('CLOUDCLI_ROZ_READ_KEY_IDS') && !message.includes(key.apiKey)));
-    for (const prefix of ['default', ...warnings.map((_, i) => 'invalid-' + i)]) {
-      const response = await fetch(url + '/' + prefix + '/tasks', { headers: { 'x-api-key': key.apiKey } });
-      assert.equal(response.status, 403, prefix);
-    }
-  });
+  assert.equal((await fetch(url + '/api/roz-read/v1/tasks')).status, 401);
+  assert.equal((await get('/tasks', ordinary.apiKey)).status, 200);
   for (const path of ['/api/roz/tasks/mine', '/api/roz/tasks/mine/commands']) {
     const result = await fetch(url + path, {
       method: path.endsWith('commands') ? 'POST' : 'GET', headers: { 'x-api-key': key.apiKey },
@@ -77,7 +72,6 @@ test('Roz API keys can only read scoped task metadata', async t => {
     assert.equal(result.status, 401);
   }
   assert.equal((await get('/tasks', 'secret')).status, 401);
-  assert.equal((await get('/tasks', ordinary.apiKey)).status, 403);
   for (const path of ['/tasks/foreign', '/tasks/gone', '/tasks/foreign/runs', '/tasks/gone/runs',
     '/tasks/mine/artifacts/a', '/memory/test', '/settings']) {
     assert.equal((await get(path)).status, 404, path);
@@ -108,19 +102,123 @@ test('Roz API keys can only read scoped task metadata', async t => {
   assert.deepEqual((await list(filter)).items, page.items);
   assert.deepEqual(await (await get('/tasks/mine')).json(), {
     id: 'mine', revision: 1, status: 'waiting', pendingInput: true, progress: { runCount: 2, openRuns: 0 },
+    updated: 200, latestSessionId: 'chat', latestSessionRunState: 'succeeded', latestReviewSessionId: null,
+    summary: '等待确认', question: '是否重试？',
+    sensor: { failures: 1, alerted: true, recent: [
+      { at: '2026-01-02', durationMs: 30, status: 'error', reason: 'BAD_EXIT', newEvents: 0 },
+      { at: '2026-01-01', durationMs: 20, status: 'queued', reason: 'new_events', newEvents: 1, runId: 'b' },
+    ] },
     artifacts: [{ id: 'c', version: 2, title: '[REDACTED]' }, { id: 'a', version: 1, title: 'Index' }],
     link: '/roz/tasks/mine',
   });
   const runs = '/tasks/mine/runs?maxItems=1';
-  const first = await (await get(runs)).json();
-  assert.deepEqual(first, { items: [{ id: 'b', state: 'succeeded', createdAt: '2026-01-01',
-    startedAt: null, finishedAt: null, summary: 'Input requested' }], beforeRun: 'b' });
-  const last = await (await get(runs + '&beforeRun=b')).json() as { items: Array<{ id: string }>; beforeRun: string | null };
+  const first = await (await get(runs)).json() as { items: Record<string, unknown>[]; beforeRun: string };
+  assert.equal(first.beforeRun, 'b');
+  assert.partialDeepStrictEqual(first.items[0], {
+    id: 'b', runId: 'b', state: 'succeeded', status: 'succeeded', role: 'executor', sessionId: 'chat',
+    createdAt: '2026-01-01', startedAt: '2026-01-01T00:00:01Z', finishedAt: '2026-01-01T00:00:02Z',
+    triggerKind: 'cron', scheduledFor: '2026-01-01', error: '', summary: '是否重试？', artifactCount: 0,
+    sensorEventCount: 1,
+    probe: { at: '2026-01-01', durationMs: 20, status: 'queued', reason: 'new_events', newEvents: 1, runId: 'b' },
+  });
+  assert.deepEqual((first.items[0].events as { kind: string; body: string }[]).map(e => [e.kind, e.body]),
+    [['question', '是否重试？'], ['progress', '正在部署']]);
+  const last = await (await get(runs + '&beforeRun=b')).json() as { items: Record<string, unknown>[]; beforeRun: string | null };
   assert.equal(last.beforeRun, null);
-  assert.equal(last.items[0].id, 'a');
-  assert.doesNotMatch(JSON.stringify(last), /secret|private|input|error|capability/i);
+  assert.partialDeepStrictEqual(last.items[0], { id: 'a', status: 'failed', sessionId: null, probe: null,
+    error: '连接失败：ECONNREFUSED /tmp/run.sock', summary: '服务不可用' });
+  assert.doesNotMatch(JSON.stringify([first, last]), /secret|private|capability/i);
   assert.deepEqual(await (await get(runs + '&beforeRun=unknown')).json(), { items: [], beforeRun: null });
   assert.equal(changes(), initial);
+  await t.test('diagnostics preserve auth errors, business keys and non-secret fields on the same line', async () => {
+    const message = [
+      'A valid x-api-key is required.', 'HTTP 401: authorization failed for user',
+      'Cookie expired, please sign in', 'Basic auth failed', 'basic check failed',
+      'event_key: mr-123, status: failed', 'primary_key: id', 'cache_key: abc', 'report_key: def',
+      '{"status":401,"auth":false,"message":"upstream timeout"}', 'Token：已过期，请重新登录', 'oauth: refresh failed',
+    ].join('\n');
+    db.prepare("UPDATE roz_tasks SET summary=? WHERE id='mine'").run(message);
+    db.prepare("UPDATE roz_runs SET error=? WHERE id='a'").run(message);
+    const show = await (await get('/tasks/mine')).json() as { summary: string };
+    const page = await (await get(runs + '&beforeRun=b')).json() as { items: { error: string }[] };
+    assert.equal(show.summary, message);
+    assert.equal(page.items[0].error, message);
+  });
+  await t.test('redacts credentials before clipping without hiding normal diagnostics', async () => {
+    const text = [
+      'HTTP 503: https://host/path?token=hidden1',
+      'Authorization: Basic hidden2', 'Cookie: sid=hidden3; auth=hidden4',
+      'Set-Cookie: session=hidden5', 'X-API-Key: hidden6', 'CLOUDCLI_API_KEY=hidden7',
+      '{"accessToken":"hidden8"}', '--password hidden9', 'OPENAI_API_KEY="hidden10 with spaces"',
+      'DB_PASSWORD=hidden11', 'Bearer hidden12', 'https://admin:hidden13@host/',
+      'export AWS_SECRET_ACCESS_KEY=hidden14', key.apiKey, 'a'.repeat(64),
+      'X-Api-Key hidden16', 'Cookie sid=hidden17', '--access-token hidden18', 'api key: hidden19',
+      'JWT_SIGNING_KEY=hidden20', 'DB_PASS=hidden21', 'GITHUB_TOKEN_FILE=hidden22',
+      'SESSION_COOKIE=hidden23', 'PROXY_AUTHORIZATION=hidden24', 'x-auth-token: hidden25',
+      '{"token":"hidden26","message":"retry later"}', 'DB_PASSWORD="hidden27 with spaces" reason=busy',
+      '--token hidden28 --retry 2', 'Authorization: Bearer hidden29', 'Basic dXNlcjpwYXNzd29yZA==',
+      '{"Cookie":"sid=hidden30; id=hidden31","message":"cookie rejected"}',
+      'Authorization=Basic hidden32', 'Cookie=session=hidden33; sid=hidden34',
+      'TOKEN="hidden35 interrupted', 'CLOUDCLI_API_KEY=hidden36&hidden37',
+      '重试失败：超时 check_status lock_timeout',
+    ].join('\n');
+    db.prepare("UPDATE roz_tasks SET summary=? WHERE id='mine'").run(text);
+    db.prepare("UPDATE roz_interactions SET prompt=? WHERE id='q'").run(text);
+    db.prepare("UPDATE roz_runs SET error=? WHERE id='a'").run(text);
+    db.prepare("UPDATE roz_triggers SET sensor_state=json_set(sensor_state,'$.recent[0].reason',?) WHERE id='watch'")
+      .run('token=hidden15');
+    db.prepare(`INSERT INTO roz_timeline_entries(owner,subject_task_id,run_id,entry_kind,role,body)
+      VALUES (1,'mine','a','task_event','delivery',?)`).run(text + 'x'.repeat(10000));
+    const show = await (await get('/tasks/mine')).json() as { summary: string; question: string };
+    const page = await (await get(runs + '&beforeRun=b')).json() as {
+      items: { error: string; events: { body: string }[] }[];
+    };
+    const serialized = JSON.stringify([show, page]);
+    assert.doesNotMatch(serialized, /hidden|with spaces|private|a{64}/);
+    assert.ok(!serialized.includes(key.apiKey));
+    for (const value of [show.summary, show.question, page.items[0].error, page.items[0].events[0].body]) {
+      assert.match(value, /HTTP 503: https:\/\/host/);
+      assert.doesNotMatch(value, /dXNlcjpwYXNzd29yZA/);
+      assert.match(value, /"message":"retry later"/);
+      assert.match(value, /reason=busy/);
+      assert.match(value, /--retry 2/);
+      assert.match(value, /"message":"cookie rejected"/);
+      assert.match(value, /重试失败：超时 check_status lock_timeout/);
+      assert.ok(value.length <= 4096);
+    }
+  });
+  await t.test('missing or invalid sensor history does not break task or run diagnostics', async () => {
+    for (const state of [{}, { recent: null }, { recent: 'legacy' }, { recent: {} }, { recent: [null, {}] }]) {
+      db.prepare("UPDATE roz_triggers SET sensor_state=? WHERE id='watch'").run(JSON.stringify(state));
+      const show = await get('/tasks/mine');
+      const page = await get(runs);
+      assert.equal(show.status, 200);
+      assert.equal(page.status, 200);
+      assert.partialDeepStrictEqual(await show.json(), { sensor: { recent: [] } });
+      assert.partialDeepStrictEqual(await page.json(), { items: [{ id: 'b', probe: null, sensorEventCount: 1 }] });
+    }
+  });
+  await t.test('events are bounded per run and do not replace the latest executor with a reviewer', async () => {
+    db.exec(`
+      INSERT INTO sessions(session_id,provider,user_id) VALUES ('review','pi',1);
+      INSERT INTO roz_sessions(id,owner,task_id,role,model,directory) VALUES ('s2',1,'mine','reviewer','m','/review');
+      INSERT INTO roz_runs(id,seq,owner,task_id,revision,roz_session_id,model,input,state,session_id)
+        VALUES ('r',2,1,'mine',2,'s2','m','private','active','review');
+    `);
+    const report = db.prepare(`INSERT INTO roz_timeline_entries(owner,subject_task_id,run_id,entry_kind,role,body)
+      VALUES (1,'mine','r','task_event','progress',?)`);
+    for (let i = 0; i < 11; i++) report.run('step ' + i);
+    const detail = await (await get('/tasks/mine')).json();
+    assert.partialDeepStrictEqual(detail, {
+      latestSessionId: 'chat', latestSessionRunState: 'succeeded', latestReviewSessionId: 'review',
+    });
+    const result = await (await get(runs)).json() as {
+      items: { role: string; events: { body: string }[] }[]; beforeRun: string;
+    };
+    assert.equal(result.beforeRun, 'r');
+    assert.equal(result.items[0].role, 'reviewer');
+    assert.deepEqual(result.items[0].events.map(e => e.body), Array.from({ length: 10 }, (_, i) => 'step ' + (10 - i)));
+  });
   const taskTitle = db.prepare("UPDATE roz_tasks SET title=? WHERE id='mine'");
   const artifactTitle = db.prepare("UPDATE roz_artifacts SET title=? WHERE id='c'");
   const artifact = async () => {
