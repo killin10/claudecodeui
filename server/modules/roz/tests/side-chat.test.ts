@@ -333,6 +333,7 @@ test('real interactive credential scopes tools, writes and reads, with a single 
     const tools = listed.payload!.result!.tools as { name: string; inputSchema: { properties: Record<string, unknown> } }[];
     for (const name of ['create_task', 'manage_task'])
       assert.ok(!('sensor' in tools.find(t => t.name === name)!.inputSchema.properties));
+    assert.ok(!('waitOnce' in tools.find(t => t.name === 'create_task')!.inputSchema.properties));
     const actions = tools.find(t => t.name === 'manage_task')!.inputSchema.properties.action as { enum: string[] };
     assert.ok(!actions.enum.includes('sensor'));
     assert.deepEqual(
@@ -346,7 +347,7 @@ test('real interactive credential scopes tools, writes and reads, with a single 
       assert.ok(!tools.some((t) => t.name === name));
       assert.ok((await call(name, {})).isError);
     }
-    for (const field of ['cron', 'runAt', 'timezone', 'deadline', 'reminderOnly', 'originThreadId', 'threadId'])
+    for (const field of ['cron', 'runAt', 'timezone', 'deadline', 'reminderOnly', 'waitOnce', 'originThreadId', 'threadId'])
       assert.ok((await call('create_task', { ...args, [field]: 'no' })).isError);
     assert.equal((await readTool(token, 'get_task', { taskId: main.id })).id, main.id);
     assert.ok((await call('manage_task', { taskId: main.id, revision: 1, action: 'stop' })).isError);
@@ -359,6 +360,8 @@ test('real interactive credential scopes tools, writes and reads, with a single 
     assert.ok(!result.isError, JSON.stringify(result));
     const [local] = rozService.list(owner, {}, 0, 10, a.id);
     assert.ok(local);
+    assert.throws(() => rozService.change(owner, local.id, { action: 'pause', revision: local.revision, waitOnce: true }),
+      { key: 'actionUnavailable' });
     for (const value of [sensor, null]) {
       const rejected = await call('manage_task', { taskId: local.id, revision: local.revision, action: 'sensor', sensor: value });
       assert.equal(rejected.isError, true);

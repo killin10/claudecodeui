@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { TextReplyButton } from '@/modules/roz/ChoiceForm';
 import { rozDeliveryReplyPrefix } from '@shared/roz';
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
+import { WaitBadge, WaitTimeoutActions } from '@/modules/roz/WaitOnce';
 import { TaskQuestion } from '@/modules/roz/TaskQuestion';
 import { TaskMarkdown } from '@/modules/roz/TaskMarkdown';
 import {
@@ -359,6 +360,7 @@ export function RozTaskEventCard({
     <div ref={cardRef} data-centered-card={targeted ? '' : undefined} className={`space-y-3 px-[13px] py-3 sm:px-5 sm:py-4 ${cardClass}`}>
       <div data-quote-ignore="true" className="relative flex flex-wrap items-center gap-2 border-b border-border/50 pb-2.5">
         {badge}
+        {event.waitOutcome && <WaitBadge outcome={event.waitOutcome} />}
         {event.deleted ? (
           <span className="font-medium text-muted-foreground">
             {event.title} · {t('roz:deletedTask')}
@@ -406,6 +408,9 @@ export function RozTaskEventCard({
           </div>
         </div>
       )}
+      {!event.deleted && event.kind === 'question' && !labelKey && !archived && event.waitTimeoutActions &&
+        <WaitTimeoutActions key={'timeout:' + event.id} id={event.task} {...event.waitTimeoutActions} disabled={!chatVisible || syncing}
+          onRefresh={onRefresh} onResolved={status => setReceipt({ id: event.id, result: { status } })} />}
       {!event.deleted && event.kind === 'question' && !freeText && (labelKey || !archived) &&
         <TaskQuestion key={'question:' + event.id} event={event} disabled={!chatVisible || syncing} onRefresh={onRefresh}
           resultLabel={labelKey ? t(labelKey) : undefined} replyBody={result?.body}

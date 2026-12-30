@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 import type { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
+import { WaitBadge, WaitDeadline } from '@/modules/roz/WaitOnce';
 import { TaskRowMenu } from '@/modules/roz/TaskRowMenu';
 import { TaskReviewStatus } from '@/modules/roz/TaskStatus';
 import { ROZ_CONVERSATION_PATH, rozReplyLink, rozTaskLink } from '@/modules/roz/utils/rozNavigation';
@@ -54,6 +55,7 @@ function NextRun({ task, now }: Pick<RowProps, 'task' | 'now'>) {
   }
   return <Link tabIndex={-1} to={rozTaskLink(task.id)} className="roz-next" title={title}>
     {taskDisplayStatus(task) === 'paused' ? t('paused') : label}
+    {task.waitOnce && !!task.deadline && <WaitDeadline compact deadline={task.deadline} now={now} timezone={timeZone} />}
   </Link>;
 }
 
@@ -89,13 +91,13 @@ function ScheduleRow({ task, now, preview }: Pick<RowProps, 'task' | 'now' | 'pr
   const state = task.latestSessionRunState;
   const failed = state === 'failed' || state === 'interrupted';
   const idle = paused || status === 'scheduled';
-  const result = failed ? t(ROZ_TASK_STATUS_KEYS[state]) : preview || (state === 'succeeded' ? t('common:status.completed') : '—');
+  const result = task.waitOnce && !paused ? t(failed || task.waitRetrying ? 'waitRetry' : 'waitPending') : failed ? t(ROZ_TASK_STATUS_KEYS[state]) : preview || (state === 'succeeded' ? t('common:status.completed') : '—');
   return <>
     <div className="roz-schedule-name">
       <Icon aria-hidden size={17} className={`shrink-0 ${color}`} />
       <Link className="roz-hit" aria-label={task.title} to={rozTaskLink(task.id)}>
         <span dir="auto">{task.title}</span>
-        <span className="roz-meta text-xs font-normal text-muted-foreground"><ExecutionMeta task={task} /></span>
+        <span className="roz-meta text-xs font-normal text-muted-foreground">{task.waitOnce && <WaitBadge />}<ExecutionMeta task={task} /></span>
       </Link>
       <TaskOrigin task={task} />
     </div>
@@ -140,6 +142,7 @@ function WorkRow({ task, now, preview, group }: RowProps) {
         </span>
         {!attention && preview && <span dir="auto" className="mt-1 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
         <span className="roz-meta">
+          {task.waitOnce && <WaitBadge outcome={task.waitOutcome} />}
           {attention && <span className={`font-semibold ${color}`}><TaskStateLabel task={task} /></span>}
           {attention && preview && <span>{task.title}</span>}
           <ExecutionMeta task={task} />
@@ -175,7 +178,7 @@ function HistoryRow({ task, now, preview }: RowProps) {
     <Link className="roz-hit flex-1" aria-label={task.title} to={rozTaskLink(task.id)}>
       <span dir="auto" className="line-clamp-2 text-sm font-medium">{task.title}</span>
       {preview && <span dir="auto" className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-foreground/80">{preview}</span>}
-      <span className="roz-meta"><ExecutionMeta task={task} /></span>
+      <span className="roz-meta">{task.waitOnce && <WaitBadge outcome={task.waitOutcome} />}<ExecutionMeta task={task} /></span>
     </Link>
     <TaskOrigin task={task} />
     <UpdatedTime updated={task.updated} now={now} />

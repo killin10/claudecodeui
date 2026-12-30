@@ -57,7 +57,7 @@ export function useTaskEvents(enabled: boolean, threadId?: string, latest = 0, a
               if (signal.aborted) return;
               // A missing row is not proof of an answer. Disable only that stale card.
               rows.set(row.id, current?.id === row.id && current.run === row.run && current.task === row.task &&
-                current.kind === row.kind ? current : { ...row, form: undefined, interaction: undefined, nextSteps: undefined });
+                current.kind === row.kind ? current : { ...row, form: undefined, waitTimeoutActions: undefined, interaction: undefined, nextSteps: undefined });
             }
           }
           const page = await readApiJson<RozTaskEvent[]>(await api.roz.events(cursor, { threadId, signal }));

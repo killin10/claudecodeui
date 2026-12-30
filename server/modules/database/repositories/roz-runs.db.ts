@@ -1004,14 +1004,22 @@ export const rozRunsDb = {
       LEFT JOIN roz_triggers tr ON tr.id = r.trigger_id
       WHERE r.id = ? AND r.state = 'active' AND r.reporting_mode = 'tools' AND b.role = 'executor'
         AND r.reported = 0 AND t.deletion = 0 AND t.status <> 'stopping'
-        AND NOT (
-          t.review_policy = '' AND json_extract(r.input, '$.task.reviewPolicy.enabled') IS NOT 1
-          AND (tr.kind IS 'cron' OR (
-            r.trigger_id IS NULL AND COALESCE(json_extract(r.input, '$.task.trackingCron'), '') <> ''
-          ))
-        )
-        AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries e
-          WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress')`).get(runId));
+        AND (
+          tr.kind IS 'deadline'
+          OR (tr.kind IS 'cron' AND tr.sensor_state IS NOT NULL AND json_extract(tr.spec_json,'$.waitOnce')=1)
+          -- Review handoffs and replies after a match/timeout have no trigger either.
+          OR json_extract(r.input,'$.task.waitOutcome') IN ('matched','timed_out')
+          OR (
+            NOT (
+              t.review_policy = '' AND json_extract(r.input, '$.task.reviewPolicy.enabled') IS NOT 1
+              AND (tr.kind IS 'cron' OR (
+                r.trigger_id IS NULL AND COALESCE(json_extract(r.input, '$.task.trackingCron'), '') <> ''
+              ))
+            )
+            AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries e
+              WHERE e.run_id = r.id AND e.entry_kind = 'task_event' AND e.role = 'progress')
+          )
+        )`).get(runId));
   },
 
   getRunReportedFlag(runId: string): number {

@@ -153,6 +153,7 @@ function commit(claim: Claim, probe: Probe, cancelled: boolean, durationMs: numb
   const state: State = JSON.parse(row.state);
   const check: RozSensorCheck = { at: new Date(now).toISOString(), durationMs, status: 'noop', reason: probe.result.reason, newEvents: 0 };
   const result = probe.result;
+  let batch: Parameters<typeof queueSensorBatch>[5] | undefined;
   if (result.status === 'error' || conflict(row.id, result)) {
     check.status = 'error';
     if (result.status !== 'error') check.reason = 'EVENT_KEY_CONFLICT';
@@ -168,7 +169,7 @@ function commit(claim: Claim, probe: Probe, cancelled: boolean, durationMs: numb
     const events = result.events.filter(event => rozDb.addSensorEvent(row.id, event.eventKey, runId, now));
     if (events.length) {
       rozDb.advanceSensorTask(row.taskId, row.revision, now);
-      queueSensorBatch(row.owner, row.taskId, row.id, claim.scheduledFor, runId, { v: 1, events });
+      batch = { v: 1, events };
       check.status = 'queued';
       check.reason = 'new_events';
       check.newEvents = events.length;
@@ -180,10 +181,17 @@ function commit(claim: Claim, probe: Probe, cancelled: boolean, durationMs: numb
   }
   state.lease = null;
   state.recent = [check, ...state.recent].slice(0,20);
-  // A manual check may span the next cron point. Leave it due for the scheduler.
-  const fire = claim.manual ? row.fire : next(row, Date.now());
-  rozDb.finishSensor(row.id, claim.lease.id, JSON.stringify(state), fire, !claim.manual && check.runId ? now : null);
-  return { ...check, failures: state.failures, alerted: state.alerted, nextFireAt: new Date(fire).toISOString() };
+  const spec = JSON.parse(row.spec);
+  const matched = !!(spec.waitOnce && batch);
+  if (spec.waitOnce) spec.waitProbes = (spec.waitProbes ?? 0) + 1;
+  if (matched) Object.assign(spec, { waitOutcome: 'matched', waitResolvedAt: now });
+  // Manual misses preserve cron timing. Fence the lease once, before snapshotting the final run.
+  const fire = matched ? 0 : claim.manual ? row.fire : next(row, now);
+  rozDb.finishSensor(row.id, claim.lease.id, JSON.stringify(state), fire, !claim.manual && check.runId ? now : null,
+    { disable: matched, spec: spec.waitOnce ? JSON.stringify(spec) : undefined });
+  if (matched) rozDb.disableTaskTriggersByKind(row.owner, row.taskId, ['deadline']);
+  if (batch && check.runId) queueSensorBatch(row.owner, row.taskId, row.id, claim.scheduledFor, check.runId, batch);
+  return { ...check, failures: state.failures, alerted: state.alerted, nextFireAt: fire ? new Date(fire).toISOString() : null };
 }
 
 async function execute(claim: Claim, signal: AbortSignal) {

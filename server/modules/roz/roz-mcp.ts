@@ -152,6 +152,7 @@ const mainTools = [
       dependsOn,
       ...stageFields,
       cron: { type: 'string', description: 'Five-field numeric cron for recurring checks. The first check waits for the next matching time; creation does not run it. Mutually exclusive with runAt.' },
+      waitOnce: { type: 'boolean', description: 'Cron only. Wait-Once stops on the first sensor match, model delivery or deadline (default 7 days). No runAt, dependsOn or worktree.' },
       sensor: { ...sensorConfig, description: 'Cron only. Run a local probe on each tick and start task work only for new events.' },
       runAt: { type: 'string', description: 'For a one-time reminder or deferred action, an ISO-8601 timestamp with explicit timezone offset (e.g. 2026-12-10T09:00:00+08:00). Mutually exclusive with cron.' },
       reminderOnly: { type: 'boolean', description: 'For runAt: true for a pure notification, false for deferred work with a substantive result (including text-only reports).' },
@@ -263,7 +264,7 @@ const sideHistoryTools = historyTools.filter(t =>
 const sideTools = [readMemoryTool,...sideHistoryTools,...mainTools.filter(t =>
   ['create_task','reply_to_task','manage_task'].includes(t.name)).map(entry=>{
     const properties = {...entry.inputSchema.properties};
-    for (const key of ['cron','runAt','timezone','deadline','reminderOnly','sensor']) delete properties[key];
+    for (const key of ['cron','runAt','timezone','deadline','reminderOnly','sensor','waitOnce']) delete properties[key];
     if (entry.name==='manage_task') properties.action = {type:'string',enum:sideActions};
     return tool(entry.name,entry.description,properties,entry.inputSchema.required);
   })];

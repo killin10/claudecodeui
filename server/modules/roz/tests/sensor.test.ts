@@ -148,6 +148,19 @@ test('Main MCP creates a cron sensor atomically and rejects missing cron or inva
   });
 });
 
+test('Main MCP creates a Wait-Once sensor with an effective deadline and stable replay', async () => {
+  const args = { title: 'Wait for CI', requirement: 'CI', criteria: 'Green', requiresApproval: false,
+    cron: '*/5 * * * *', waitOnce: true, sensor: { ...config(noop), cwd: process.env.HOME! } };
+  const turn = mainChat();
+  await turn(async call => {
+    const created = await call('create_task', args);
+    assert.ok(created.waitOnce && created.sensorBound && created.deadline > Date.now());
+    assert.deepEqual(await call('create_task', args), created);
+    const detached = await call('manage_task', { taskId: created.id, revision: created.revision, action: 'sensor', sensor: null });
+    assert.ok(detached.waitOnce && !detached.sensorBound && detached.deadline === created.deadline);
+  });
+});
+
 test('Main MCP sensor edits check revisions, retain history and detach during a probe', async () => {
   const turn = mainChat();
   const id = create();

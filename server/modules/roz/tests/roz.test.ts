@@ -147,7 +147,10 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   assert.match(main, /pass sensor with cron or use manage_task action sensor \(null to detach\)/);
   assert.match(main, /Probe Now runs only the probe and wakes the model only for new events/);
   assert.match(main, /For cross-chat read-only references, require one exact delivery link/);
-  const previous = main.replace(/Use create_task for long-running .*?local shell\. /, '')
+  assert.match(main, /cron with waitOnce:true.*default 7 days.*manage_task reschedule/);
+  assert.match(rozInstructions('task'), /task.waitOnce.*timed_out.*ask_user without choices/);
+  const previous = main.replace(/For a condition that only needs to happen once, .*?as executor replies\. /, '')
+    .replace(/Use create_task for long-running .*?local shell\. /, '')
     .replace(/For cross-chat read-only references, .*?all prerequisites completed\. /, '')
     .replace(/When deliveryReply is true, .*?on that turn\. /, '').replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
     .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
@@ -2889,6 +2892,8 @@ test('separate task default execution persists, survives partial main updates, v
   }
   const replySchema = schemas.find(tool => tool.name === 'reply_to_task')!.inputSchema;
   const createSchema = schemas.find(tool => tool.name === 'create_task')!.inputSchema;
+  assert.equal((createSchema.properties.waitOnce as { type: string }).type, 'boolean');
+  assert.ok(!('waitOnce' in manageSchema.properties));
   const sensorSchema = createSchema.properties.sensor as { required: string[]; type: string };
   assert.equal(sensorSchema.type, 'object');
   assert.deepEqual(sensorSchema.required, ['command']);

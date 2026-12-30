@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Ellipsis, FileText, Info, MessageSquare, MessagesSquare, Pause, Play, Radar, RefreshCw, Square, Trash2 } from 'lucide-react';
+import { ClockPlus, Ellipsis, FileText, Info, MessageSquare, MessagesSquare, Pause, Play, Radar, RefreshCw, Square, Trash2 } from 'lucide-react';
 
 import type { useTaskListCommand } from '@/modules/roz/hooks/useTaskListCommand';
 import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
@@ -32,6 +32,8 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
   const { t } = useTranslation('roz');
   const recurring = action === 'run_now' || action === 'rotate_session';
   const probe = action === 'run_now' && task.sensorBound;
+  const waitCheck = task.waitOnce && action === 'run_now';
+  const cancelWait = task.waitOnce && !task.waitOutcome && action === 'stop';
   // Only a detail snapshot knows about global pause and open runs outside the latest session.
   const [check, setCheck] = useState<string | null>(recurring ? null : '');
   // Reset the optional archive choice each time the confirmation opens.
@@ -63,9 +65,10 @@ function ConfirmAction({ task, command, action, revision, close }: MenuProps & {
   const destructive = action === 'delete' || action === 'stop';
   return (
     <Dialog open onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent aria-label={t(probe ? 'probeNow' : LABELS[action])} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm [overflow-wrap:anywhere]">
+      <DialogContent aria-label={t(probe ? 'probeNow' : waitCheck ? 'waitCheck' : cancelWait ? 'waitCancel' : LABELS[action])} className="w-[calc(100%-2rem)] max-w-sm space-y-4 p-4 text-sm [overflow-wrap:anywhere]">
         {recurring && <p className="font-semibold">{task.title}</p>}
-        <p>{t(probe ? 'confirmProbeNow' : PROMPTS[action], { title: task.title })}</p>
+        <p>{t(waitCheck ? probe ? 'waitConfirmProbe' : 'waitConfirmCheck'
+          : cancelWait ? 'waitConfirmCancel' : probe ? 'confirmProbeNow' : PROMPTS[action], { title: task.title })}</p>
         {action === 'rotate_session' && <label className="flex items-center gap-2">
           <input type="checkbox" checked={archive} onChange={event => setArchive(event.target.checked)} />
           {t('archivePrevious')}
@@ -107,8 +110,11 @@ export function TaskRowMenu({ task, command }: MenuProps) {
 
   if (mutable && !closed && (schedule || paused)) {
     if (task.sensorBound || (idle && !paused)) items.push({
-      key: 'run', label: t(task.sensorBound ? 'probeNow' : 'runNow'), icon: task.sensorBound ? Radar : Play,
+      key: 'run', label: t(task.sensorBound ? 'probeNow' : task.waitOnce ? 'waitCheck' : 'runNow'), icon: task.sensorBound ? Radar : Play,
       disabled: !idle || paused || task.sensorProbing, onSelect: confirm('run_now'),
+    });
+    if (task.waitOnce && task.deadline && idle) items.push({
+      key: 'extend', label: t('waitExtend'), icon: ClockPlus, onSelect: () => void command.send(task, 'reschedule'),
     });
     if (paused || ['running', 'queued', 'waiting'].includes(task.status)) {
       const action = paused ? 'resume' : 'pause';
@@ -129,9 +135,9 @@ export function TaskRowMenu({ task, command }: MenuProps) {
   if (review) items.push({ key: 'review', label: t('viewReviewSession'), icon: MessagesSquare,
     onSelect: () => navigate(rozSessionLink(review)) });
   if (!items.length) items.push({ key: 'detail', label: t('taskDetails'), icon: Info, onSelect: () => navigate(rozTaskLink(task.id)) });
-  if (mutable && (closed || !schedule || taskDisplayStatus(task) !== 'scheduled' && !paused)) {
+  if (mutable && (task.waitOnce || closed || !schedule || taskDisplayStatus(task) !== 'scheduled' && !paused)) {
     const action = closed ? 'delete' : 'stop';
-    items.push({ key: action, label: t(LABELS[action]), icon: closed ? Trash2 : Square, isDanger: true,
+    items.push({ key: action, label: t(!closed && task.waitOnce && !task.waitOutcome ? 'waitCancel' : LABELS[action]), icon: closed ? Trash2 : Square, isDanger: true,
       showDividerBefore: true, onSelect: confirm(action) });
   }
 

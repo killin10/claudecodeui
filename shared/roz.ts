@@ -103,7 +103,15 @@ export function validSensorConfig(value: unknown): value is RozSensorConfig {
     && (timeoutSec === undefined || sensorFields.timeoutSec(timeoutSec));
 }
 
+/** Scheduling outcome, independent of the final executor's delivery status. */
+export type RozWaitOutcome = 'matched' | 'timed_out' | 'cancelled';
+
 export type RozTriggerSummary = {
+  /** Retain the Wait-Once window even after both next-fire times have been cleared. */
+  waitStartedAt?: number;
+  waitDeadline?: number;
+  waitResolvedAt?: number;
+  waitProbes?: number;
   id: string;
   kind: RozTriggerKind;
   cron: string | null;
@@ -460,6 +468,8 @@ export type RozTask = RozExecution & {
   dependsOn?: string[];
   dependencies?: Array<{ id: string; title: string; status: RozStatus }>;
   displayStatus?: RozTaskDisplayStatus;
+  waitOnce?: boolean;
+  waitOutcome?: RozWaitOutcome | null;
   trackingCron?: string;
   sensorBound?: boolean;
   trackingZone?: string;
@@ -488,6 +498,8 @@ export type RozTask = RozExecution & {
 export type RozTaskListItem = Omit<RozTask, 'requirement' | 'criteria'> & {
   /** Live probe slot for disabling the quick action. Confirmation rechecks the durable lease. */
   sensorProbing?: boolean;
+  /** An enabled Wait-Once probe failed and will retry at the next tick. */
+  waitRetrying?: boolean;
 };
 /** Task browser filters, including the legacy paused deep link. */
 export type RozTaskScope = 'all' | 'attention' | 'active' | 'scheduled' | 'closed' | 'paused';
@@ -569,6 +581,8 @@ export type RozDetail = {
   runCount?: number;
   hasOpenRun?: boolean;
   schedulingPaused?: boolean;
+  /** A draft or review question must not be mistaken for an extension decision. */
+  waitDecisionBlocked?: boolean;
   files?: RozOutputFile[];
   triggers?: RozTriggerSummary[];
   sensor?: RozSensorDetail;
@@ -751,6 +765,9 @@ export function rozChoiceAnswer(choices: RozChoices | undefined, selected: strin
 
 /** Durable messages from background work shown in the Roz conversation. */
 export type RozTaskEvent = {
+  waitOutcome?: RozWaitOutcome;
+  /** Direct task commands, only for the current pending timeout question. */
+  waitTimeoutActions?: { revision: number; timezone: string };
   id: number; task: string; title: string; run: string; kind: RozTaskEventKind | 'system'; body: string; time: number;
   provider?: RozExecution['provider'] | null; model?: string | null;
   sessionId?: string | null;

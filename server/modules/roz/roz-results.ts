@@ -218,13 +218,13 @@ export function reviewResult(run: RozRun, id: string, action: string, args: Reco
 export function reportResult(origin: RozRun, reportId: string, result: Record<string, unknown>, reviewQuestion: boolean | 'escalation' = false) {
   const escalation = reviewQuestion === 'escalation';
   rozDb.taskOrigin(origin.owner,origin.task);
-  if (origin.role !== 'reviewer' && result.outcome === 'completed' && rozDb.getTask(origin.owner, origin.task)?.sensorBound)
+  const current = rozService.task(origin.owner, origin.task);
+  if (origin.role !== 'reviewer' && result.outcome === 'completed' && current.sensorBound && !current.waitOnce)
     throw new Error('Sensor subscriptions stay open. Use notify_user or ask_user instead of deliver_result.');
   const validated = validateReport(origin, result);
   const { status, summary, artifacts, files } = validated;
 
   rozDb.markRunReported(origin.id);
-  const current = rozService.task(origin.owner, origin.task);
   if (current.reviewPolicy) rozDb.cancelPendingReviews(origin.task);
   const queued = rozDb.hasRunInState({ task: origin.task, state: 'queued' });
   // Only surviving queued work counts. An in-flight delivery is then progress, never
@@ -235,6 +235,9 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
   // A superseded delivery is progress. The queued reply owns this revision
   // and must still be able to request review after it takes over.
   rozDb.updateTaskReport(origin.task, next, summary, Date.now(), validated.digest, !queued || Boolean(question));
+
+  if (current.waitOnce && next === 'completed' && !current.waitOutcome)
+    rozDb.markWaitOutcome(origin.owner, origin.task, 'matched', Date.now());
 
   const finalDelivery = result.outcome === 'completed' && next === 'completed' && !question && !queued && !paused;
   let eventId: number;

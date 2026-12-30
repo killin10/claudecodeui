@@ -184,7 +184,7 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     filesByEntry.set(file.timelineEntryId, list);
   }
   const roots = new Map<string, string | null>();
-  return rows.map(({ cwd, interactionStatus, resolutionJson, formJson, nextStepsJson, revision, sourceRevision, gated, ...row }) => {
+  return rows.map(({ cwd, interactionStatus, resolutionJson, formJson, nextStepsJson, revision, sourceRevision, gated, waitZone, waitResult, ...row }) => {
     const files = filesByEntry.get(row.id) ?? [];
     if (row.kind === 'delivery' && !row.deleted && !row.diffCandidate && files.length && cwd && path.isAbsolute(cwd)) {
       if (!roots.has(cwd)) roots.set(cwd, checkoutRoot(cwd));
@@ -199,7 +199,10 @@ export function taskEvents(owner: number, after: number, threadId: string | null
       title: redactSessionText(row.title),
       body: redactSessionText(row.body),
       question: row.question && redactSessionText(row.question),
-      ...(form && { form }),
+      ...(waitResult && (row.kind === 'delivery' || waitZone) && { waitOutcome: waitResult }),
+      ...(!archived && waitZone && waitResult === 'timed_out'
+        ? { waitTimeoutActions: { revision, timezone: waitZone } }
+        : form && { form }),
       ...(row.kind === 'question' && interactionStatus && {
         interaction: { status: interactionStatus, ...(body && { body: redactSessionText(body) }) },
       }),

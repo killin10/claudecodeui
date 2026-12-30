@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, readApiJson } from '@/shared/api';
-import { createClientToken } from '@/shared/utils';
+import { createClientToken, extendedWaitDeadline } from '@/shared/utils';
 import type { RozTaskListItem } from '@shared/roz';
 
-type Action = 'run_now' | 'rotate_session' | 'pause' | 'resume' | 'stop' | 'delete';
+type Action = 'reschedule' | 'run_now' | 'rotate_session' | 'pause' | 'resume' | 'stop' | 'delete';
 
 /** Keep the operation alive across filter changes, but never refresh a subsequent detail route. */
 export function useTaskListCommand(refresh: () => Promise<void>) {
@@ -23,7 +23,9 @@ export function useTaskListCommand(refresh: () => Promise<void>) {
     if (busy || task.deletion || task.worktree?.state === 'removing') return;
     setBusy(true);
     setError('');
-    const payload = { action, revision: task.revision, ...(action === 'rotate_session' && { archivePrevious }) };
+    const payload = { action, revision: task.revision, ...(action === 'rotate_session' && { archivePrevious }),
+      ...(action === 'reschedule' && { timezone: task.trackingZone,
+        deadline: extendedWaitDeadline(task.deadline) }) };
     // Reuse the idempotency key if a transport error hides the command receipt.
     const key = JSON.stringify([task.id, payload]);
     if (pending.current?.key !== key) pending.current = { key, token: createClientToken() };

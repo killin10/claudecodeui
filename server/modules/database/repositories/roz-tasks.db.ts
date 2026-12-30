@@ -22,6 +22,8 @@ type RozTaskEventRow = Omit<RozTaskEvent, 'artifacts' | 'files'> & {
   interactionStatus: NonNullable<RozTaskEvent['interaction']>['status'] | null;
   resolutionJson: string | null;
   formJson: string | null;
+  waitZone: string | null;
+  waitResult: RozTask['waitOutcome'];
   nextStepsJson: string | null;
   revision: number;
   sourceRevision: number;
@@ -93,6 +95,21 @@ const latestSessions = `${latestExecutor('session_id')} AS latestSessionId,
     WHERE r.task_id=t.id AND r.owner=t.owner AND b.owner=t.owner AND b.task_id=t.id AND b.role='reviewer'
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC, r.created_at DESC, r.id DESC LIMIT 1) AS latestReviewSessionId`;
 
+// Both the timer and dispatcher defer Wait-Once expiry to an existing run or human decision.
+const DEADLINE_DUE = `(tr.kind='deadline' AND t.status NOT IN ('completed','stopped','stopping')
+  AND (NOT EXISTS (SELECT 1 FROM roz_triggers c WHERE c.task_id=t.id AND c.kind='cron'
+         AND json_extract(c.spec_json,'$.waitOnce')=1)
+    OR (NOT EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id=t.id AND r.state IN ('queued','active'))
+      AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id=t.id AND i.status='pending'))))`;
+
+const TIMEOUT_QUESTION = `i.status='pending' AND i.kind='question'
+  AND CASE WHEN json_valid(i.payload_json) THEN
+    json_extract(i.payload_json,'$.source') IS NOT 'review'
+    AND json_extract(i.payload_json,'$.form.purpose') IS NOT 'draft' END`;
+
+const LATEST_CRON = `FROM roz_triggers c WHERE c.task_id=t.id AND c.kind='cron'
+  ORDER BY c.enabled DESC,c.rowid DESC LIMIT 1`;
+
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
 const taskProjection = (slim: boolean, display = false) => {
   // Keep the task used for execution intact. Lists search the same masked fields they display.
@@ -104,6 +121,8 @@ const taskProjection = (slim: boolean, display = false) => {
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron'
     AND tr.enabled=1 AND tr.sensor_state IS NOT NULL) AS sensorBound,
+  (SELECT json_extract(c.spec_json,'$.waitOnce') ${LATEST_CRON}) AS waitOnce,
+  (SELECT json_extract(c.spec_json,'$.waitOutcome') ${LATEST_CRON}) AS waitOutcome,
   ${latestSessions},
   (SELECT b.role FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id
     WHERE r.task_id=t.id AND r.owner=t.owner AND r.state='active'
@@ -144,6 +163,9 @@ const ROZ_TASK_PROJECTION_SQL = taskProjection(false);
 // and a completed report must not keep its old turn visible during executor cleanup.
 const displayProjection = (slim: boolean) => `${taskProjection(slim, true)},
   ${latestExecutor('state')} AS latestSessionRunState,
+  (SELECT json_extract(c.sensor_state,'$.failures') FROM roz_triggers c
+    WHERE c.task_id=t.id AND c.kind='cron' AND c.enabled=1 AND c.sensor_state IS NOT NULL
+      AND json_extract(c.spec_json,'$.waitOnce')=1 LIMIT 1) AS waitFailures,
   (SELECT i.timeline_entry_id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1) AS questionEvent,
@@ -197,8 +219,8 @@ export function decodeWorktree(raw: string | null): RozTask['worktree'] {
   } catch { return invalid; }
 }
 
-function decodeTask({ depends_on, review_policy, worktree, sensorBound, ...row }: TaskRow): RozTask {
-  return { ...row, ...(sensorBound && { sensorBound: true }), originUrl: row.originThreadId ? '/roz?thread=' + row.originThreadId : '/roz', worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
+function decodeTask({ depends_on, review_policy, worktree, sensorBound, waitOnce, waitOutcome, ...row }: TaskRow): RozTask {
+  return { ...row, ...(waitOnce && { waitOnce: true, waitOutcome }), ...(sensorBound && { sensorBound: true }), originUrl: row.originThreadId ? '/roz?thread=' + row.originThreadId : '/roz', worktree: decodeWorktree(worktree), dependsOn: JSON.parse(depends_on), reviewPolicy: review_policy ? JSON.parse(review_policy) : null };
 }
 
 // Resolve the entire page in one owner-scoped read, including parents outside the page.
@@ -214,9 +236,9 @@ function attachDependencies(owner: number, tasks: RozTask[]) {
   }
 }
 
-type TaskDisplayRow = TaskRow & { startedOpenRun: 0 | 1 | null };
+type TaskDisplayRow = TaskRow & { waitFailures: number | null; startedOpenRun: 0 | 1 | null };
 
-function withDisplayStatus({ startedOpenRun, ...task }: TaskDisplayRow, now: number): RozTask {
+function withDisplayStatus({ startedOpenRun, waitFailures, ...task }: TaskDisplayRow, now: number) {
   let displayStatus: NonNullable<RozTask['displayStatus']> = task.status;
   if (task.status === 'queued' || task.status === 'running') {
     if (task.question) displayStatus = 'waiting';
@@ -225,7 +247,7 @@ function withDisplayStatus({ startedOpenRun, ...task }: TaskDisplayRow, now: num
     // An executor may finish its turn before sending the asynchronous result.
     else if (task.status === 'running') displayStatus = 'awaitingResult';
   }
-  return { ...decodeTask(task), displayStatus };
+  return { ...decodeTask(task), displayStatus, ...(waitFailures && { waitRetrying: true }) };
 }
 
 function toNullableId(value: string | null | undefined): string | null {
@@ -464,6 +486,10 @@ export const rozTasksDb = {
       .get(owner, taskId, id));
   },
 
+  isTimeoutQuestion(id: string) {
+    return Boolean(getConnection().prepare(`SELECT 1 FROM roz_interactions i WHERE i.id=? AND ${TIMEOUT_QUESTION}`).get(id));
+  },
+
   isDependencyQuestion(id: string) {
     return Boolean(getConnection().prepare(`SELECT 1 FROM roz_interactions WHERE id = ? AND status = 'pending'
       AND kind = 'question' AND json_extract(payload_json, '$.source') = 'dependencies'`).get(id));
@@ -525,6 +551,26 @@ export const rozTasksDb = {
     return input.id;
   },
 
+  // Completion has already disabled the triggers via roz_stop_tracking.
+  markWaitOutcome(owner: number, taskId: string, outcome: NonNullable<RozTask['waitOutcome']>, now: number) {
+    const result = getConnection().prepare(`UPDATE roz_triggers
+      SET spec_json=json_set(spec_json,'$.waitOutcome',?,'$.waitResolvedAt',?)
+      WHERE owner=? AND id=(SELECT id FROM roz_triggers WHERE task_id=? AND kind='cron'
+        ORDER BY enabled DESC,rowid DESC LIMIT 1) AND json_extract(spec_json,'$.waitOnce')=1`)
+      .run(outcome, now, owner, taskId);
+    if (!result.changes) throw new Error('Wait-Once trigger missing');
+  },
+
+  rearmWaitOnceCron(owner: number, taskId: string, input: { cron: string; timezone: string; nextFireAt: number }) {
+    const result = getConnection().prepare(`UPDATE roz_triggers SET enabled=1,next_fire_at=?,cron=?,timezone=?,
+        spec_json=json_remove(spec_json,'$.waitOutcome','$.waitResolvedAt'),
+        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE owner=? AND id=(SELECT id FROM roz_triggers WHERE task_id=? AND kind='cron' ORDER BY rowid DESC LIMIT 1)
+        AND enabled=0 AND json_extract(spec_json,'$.waitOnce')=1 AND json_extract(spec_json,'$.waitOutcome')='timed_out'`)
+      .run(input.nextFireAt, input.cron, input.timezone, owner, taskId);
+    if (!result.changes) throw new Error('Wait-Once trigger changed');
+  },
+
   disableTaskTriggersByKind(owner: number, taskId: string, kinds: RozTriggerKind[]) {
     if (!kinds.length) return;
     const placeholders = kinds.map(() => '?').join(',');
@@ -540,7 +586,10 @@ export const rozTasksDb = {
   listTaskTriggers(taskId: string): RozTriggerSummary[] {
     const rows = getConnection()
       .prepare(
-        `SELECT id, kind, cron, timezone, enabled, next_fire_at, last_fired_at, last_succeeded_at, last_error
+        `SELECT id, kind, cron, timezone, enabled, next_fire_at, last_fired_at, last_succeeded_at, last_error,
+           created_at, json_extract(spec_json,'$.waitDeadline') AS waitDeadline,
+           json_extract(spec_json,'$.waitResolvedAt') AS waitResolvedAt,
+           json_extract(spec_json,'$.waitProbes') AS waitProbes
          FROM roz_triggers
          WHERE task_id = ?
          ORDER BY enabled DESC, next_fire_at ASC, rowid DESC`,
@@ -555,6 +604,10 @@ export const rozTasksDb = {
       last_fired_at: number | null;
       last_succeeded_at: number | null;
       last_error: string | null;
+      created_at: string;
+      waitDeadline: number | null;
+      waitResolvedAt: number | null;
+      waitProbes: number | null;
     }>;
     return rows.map((row) => ({
       id: row.id,
@@ -566,6 +619,9 @@ export const rozTasksDb = {
       lastFiredAt: row.last_fired_at,
       lastSucceededAt: row.last_succeeded_at,
       lastError: row.last_error,
+      ...(row.waitDeadline && { waitStartedAt: Date.parse(row.created_at), waitDeadline: row.waitDeadline }),
+      ...(row.waitResolvedAt && { waitResolvedAt: row.waitResolvedAt }),
+      ...(row.waitProbes && { waitProbes: row.waitProbes }),
     }));
   },
 
@@ -616,7 +672,7 @@ export const rozTasksDb = {
                    ) < a.daily_run_limit)
                    AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id = t.id AND i.status = 'pending')
                    AND NOT EXISTS (SELECT 1 FROM roz_runs r WHERE r.task_id = t.id AND r.state IN ('queued', 'active')))
-                 OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
+                 OR ${DEADLINE_DUE}
                )
              )
            )
@@ -735,7 +791,7 @@ export const rozTasksDb = {
                AND (
                  (tr.kind IN ('cron', 'once') AND COALESCE(a.paused, 0) = 0 AND t.status = 'running'
                    AND NOT EXISTS (SELECT 1 FROM roz_interactions i WHERE i.task_id = t.id AND i.status = 'pending'))
-                 OR (tr.kind = 'deadline' AND t.status NOT IN ('completed', 'stopped', 'stopping'))
+                 OR ${DEADLINE_DUE}
                )
              )
            )`,
@@ -1225,6 +1281,13 @@ export const rozTasksDb = {
                  AND msg.entry_kind='message' AND msg.role='user' AND msg.id>m.id)
              THEN m.next_steps_json END AS nextStepsJson,
            r.revision AS sourceRevision,
+           CASE WHEN m.role IN ('question','delivery') THEN
+             (SELECT json_extract(c.spec_json,'$.waitOutcome') ${LATEST_CRON}) END AS waitResult,
+           CASE WHEN m.role='question' AND t.deletion=0 AND t.status='waiting' AND ${TIMEOUT_QUESTION}
+             AND i.task_id=t.id AND i.timeline_entry_id=m.id
+             AND i.id=(SELECT q.id FROM roz_interactions q WHERE q.task_id=t.id AND q.status='pending' ORDER BY q.rowid DESC LIMIT 1)
+             THEN (SELECT CASE WHEN json_extract(c.spec_json,'$.waitOnce')=1 THEN c.timezone END ${LATEST_CRON})
+             END AS waitZone,
            CASE WHEN i.status='pending' AND t.deletion=0 AND t.status='waiting'
              AND i.task_id=t.id AND i.timeline_entry_id=m.id AND i.run_id=r.id AND i.kind='question'
              AND EXISTS (SELECT 1 FROM roz_sessions s WHERE s.id=r.roz_session_id AND s.role='executor')

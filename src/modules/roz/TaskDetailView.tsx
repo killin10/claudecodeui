@@ -10,6 +10,7 @@ import { api, readApiJson } from '@/shared/api';
 import { createClientToken, formatDateTime24 } from '@/shared/utils';
 import { RecurringActionButton, TaskRequirements, TaskSchedule } from '@/modules/roz/RecurringTaskControls';
 import { useThreadReadOnly } from '@/modules/roz/context/RozPresenceContext';
+import { ExtendWait, WaitBadge, WaitOverview, WaitTimeoutActions } from '@/modules/roz/WaitOnce';
 import { SensorPanel } from '@/modules/roz/SensorPanel';
 import { ArtifactReader } from '@/modules/roz/ArtifactReader';
 import { TaskDashboard } from '@/modules/roz/TaskDashboard';
@@ -221,6 +222,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
         {!readOnly && <div className="ms-auto flex min-w-0 flex-wrap justify-end gap-1.5 sm:gap-2 max-sm:[&>button]:px-2">
           {task.trackingCron && <>
             <RecurringActionButton {...recurring} action="run_now" blocked={blocked || paused || !!detail.sensor?.probing} className={SECONDARY} />
+            {task.waitOnce && <ExtendWait task={task} disabled={blocked || busy} change={change} />}
             <RecurringActionButton {...recurring} action="rotate_session" className={SECONDARY} />
           </>}
           {['waiting', 'running', 'queued'].includes(task.status) && (
@@ -229,8 +231,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           {task.status === 'paused' && (
             <button className={SECONDARY} disabled={busy} onClick={() => void change('resume')}><Play aria-hidden size={13} />{t('resume')}</button>
           )}
-          {!['stopping', 'completed', 'stopped'].includes(task.status) && (
-            <button className={SECONDARY} disabled={busy} onClick={() => void change('stop')}><Square aria-hidden size={13} />{t('stop')}</button>
+          {!['stopping', 'completed', 'stopped'].includes(task.status) && (task.waitOnce && !task.waitOutcome
+            ? <RecurringActionButton {...recurring} action="stop" blocked={!!task.deletion} className={SECONDARY + ' text-destructive'} />
+            : <button className={SECONDARY} disabled={busy} onClick={() => void change('stop')}><Square aria-hidden size={13} />{t('stop')}</button>
           )}
         </div>}
       </div>
@@ -239,6 +242,10 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           <h2 className="text-lg font-semibold leading-snug tracking-tight">{task.title}</h2>
           <div className="flex flex-wrap items-center gap-2 [&>span]:rounded-full [&>span]:bg-muted [&>span]:px-2 [&>span]:py-1">
             <TaskStatus status={queued ? 'queued' : status} />
+            {task.waitOnce && <>
+              <WaitBadge outcome={task.waitOutcome} />
+              <span className="text-xs text-muted-foreground">{t(detail.sensor ? 'waitProbe' : 'waitPoll')}</span>
+            </>}
             <TaskReviewStatus policy={task.reviewPolicy} />
             <time className="text-xs text-muted-foreground">{formatDateTime24(new Date(task.updated), i18n.language)}</time>
           </div>
@@ -265,6 +272,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
       </div>}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-4">
+          {task.waitOnce && <WaitOverview task={task} detail={detail} />}
           {!readOnly && (detail.sensor || editingSensor !== undefined) && <SensorPanel {...recurring} detail={detail}
             paused={paused} revision={editingSensor} edit={setEditingSensor} openRun={id => focusRun.current?.(id)} />}
           {(current || waiting || issue) && (
@@ -274,6 +282,9 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
                 {t(waiting ? 'waiting' : issue ? 'eventIssue' : status === 'completed' ? 'eventDelivery' : 'latestUpdate')}
               </h3>
               {current && <DetailMarkdown>{current}</DetailMarkdown>}
+              {waiting && task.waitOutcome === 'timed_out' && !task.deletion && !detail.waitDecisionBlocked &&
+                <WaitTimeoutActions id={task.id} revision={task.revision} disabled={busy || hasOpenRun} change={change}
+                  timezone={detail.triggers?.find(row => row.kind === 'cron')?.timezone || 'UTC'} />}
               {waiting && event && <Link className={PRIMARY} to={rozReplyLink(event, task.originUrl)}><MessageCircle aria-hidden size={14} />{t('replyInChat')}</Link>}
             </section>
           )}
@@ -316,7 +327,7 @@ export function TaskDetailView({ detail, refresh }: { detail: RozDetail; refresh
           {!readOnly && task.worktree && <TaskWorktree
             key={[task.id, task.revision, task.status, task.worktree.state === 'invalid' ? 'invalid' : task.worktree.generation].join(':')}
             task={task} hasOpenRun={hasOpenRun} busy={busy} run={runWorktree} />}
-          {!readOnly && task.trackingCron && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued}
+          {!readOnly && (task.trackingCron || task.waitOnce) && <TaskSchedule {...recurring} triggers={detail.triggers} paused={paused} queued={queued}
             configure={detail.sensor || editingSensor !== undefined ? undefined : () => { setError(''); setEditingSensor(task.revision); }} />}
         </TaskDashboard>
       </div>

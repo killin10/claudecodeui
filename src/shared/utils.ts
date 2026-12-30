@@ -274,6 +274,15 @@ export function applyRozReplyPrefix(value: string, prefix: string): string {
 
 // ---------------------------
 
+//----------------- ROZ WAIT-ONCE ------------
+
+/** List and detail extend the current deadline. After expiry, the new window starts on click. */
+export function extendedWaitDeadline(deadline = 0): string {
+  return new Date(Math.max(deadline, Date.now()) + 2 * 3600000).toISOString();
+}
+
+// ---------------------------
+
 //----------------- DEPLOYMENT MODE ------------
 
 /** Selects hosted or self-hosted features for this build. */

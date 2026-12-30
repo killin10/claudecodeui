@@ -110,7 +110,7 @@ export function SensorPanel(props: Props) {
   const status = !task.trackingCron ? 'stopped' : paused ? 'paused' : task.questionId ? 'waiting'
     : sensor.budgetBlocked ? 'sensorBudget' : probing ? 'sensorProbing' : failures ? 'sensorFailure'
     : latest ? 'sensorHealthy' : 'sensorFirst';
-  const time = (at: string | number) => formatDateTime24(new Date(at), i18n.language, { timeZone: task.trackingZone });
+  const time = (at: string | number) => formatDateTime24(new Date(at), i18n.language, { timeZone: task.trackingZone || detail.triggers?.find(row => row.kind === 'cron')?.timezone });
   const duration = (row: RozSensorCheck) => t('sensorSeconds', { value: row.durationMs / 1000 });
   const reason = (row: RozSensorCheck) => {
     switch (row.reason) {
@@ -155,7 +155,7 @@ export function SensorPanel(props: Props) {
         <span>{t('sensorFailures', { count: failures })}</span>
         <code className="ms-auto text-muted-foreground">{task.trackingCron}</code>
       </div>
-      {sensor.alerted && <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
+      {sensor.alerted && !task.waitOnce && <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
         <AlertTriangle size={15} aria-hidden className="shrink-0" />{t('sensorAlert')}
       </div>}
       <dl dir="ltr" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg bg-muted p-3 font-mono [&_dt]:text-muted-foreground">
