@@ -693,8 +693,8 @@ export function parseRozChoices(raw: unknown): RozChoices | undefined {
   const items: RozChoices['items'] = [];
   for (const item of raw.items) {
     if (!record(item, ['id', 'label', 'description', 'recommended']) ||
-        typeof item.id !== 'string' || !/^[\w-]{1,32}$/.test(item.id) || !line(item.label, 40) ||
-        ('description' in item && !line(item.description, 100)) ||
+        typeof item.id !== 'string' || !/^[\w-]{1,32}$/.test(item.id) || !line(item.label, 80) ||
+        ('description' in item && !line(item.description, 160)) ||
         ('recommended' in item && typeof item.recommended !== 'boolean')) return;
     const label = item.label.trim();
     if (items.some(other => other.id === item.id || other.label === label || (item.recommended && other.recommended))) return;
@@ -716,8 +716,9 @@ export function parseChatChoices(content: string) {
       !raw.endsWith('\n```') || new TextEncoder().encode(raw.slice(start)).length > 4096) return;
   const [version, ...lines] = raw.slice(start + marker.length, -4).split('\n');
   if (version !== 'v1 single' && version !== 'v1 multiple') return;
-  const items = lines.map((line, i) => {
-    const match = /^- (\[推荐\] )?([^|]+?)(?: \| ([^|]+))?$/.exec(line);
+  // Skip only space separators. Keep controls and untrimmed fields for validation by parseRozChoices.
+  const items = lines.filter(line => /[^\p{Zs}]/u.test(line)).map((line, i) => {
+    const match = /^- (\[推荐\] )?([^|]+)(?:\|([^|]+))?$/.exec(line);
     if (!match || match[2].trim().startsWith('[')) return;
     return { id: String(i + 1), label: match[2], ...(match[1] && { recommended: true }), ...(match[3] && { description: match[3] }) };
   });

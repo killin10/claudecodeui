@@ -39,10 +39,52 @@ it('accepts only one closed, trailing, top-level question fence and bounded plai
   expect(parseChatChoices(prompt)?.choices.items[0]).toMatchObject({ recommended: true, label: 'A', description: 'Details' });
   for (const raw of [fence, prompt + '\nextra', prompt.slice(0,-1), prompt.replace('v1', 'v2'), prompt + '\n' + fence,
     '````md\n' + prompt, '> ' + prompt.replace(/\n/g, '\n> '), prompt.replace('- B', '- A'), prompt.replace('- B', '- [推荐] B'),
-    prompt.replace('- B', '- <img>'), prompt.replace('- B', '- B | link | action'), prompt.replace('- B', '- ' + '文'.repeat(41))]) {
+    prompt.replace('v1', '\nv1'), prompt.replace('v1', 'v1 '), prompt.replace('- B', '\n  '),
+    prompt.replace('- B', '- B\n- C\n- D\n- E\n- F\n- G')]) {
     expect(parseChatChoices(raw), raw).toBeUndefined();
     expect(rozReplyBody(raw)).toBe(raw);
   }
+});
+
+it.each([[41, 101], [80, 160]])('preserves %i label and %i description characters without truncation', (labelLength, descriptionLength) => {
+  const label = '🌊'.repeat(labelLength);
+  const description = '文'.repeat(descriptionLength);
+  const raw = prompt.replace('A | Details', label + ' | ' + description);
+  expect(parseChatChoices(raw)?.choices.items[0]).toEqual({ id: '1', recommended: true, label, description });
+});
+
+it('ignores blank option lines without shifting IDs and accepts spaces on either side of a single pipe', () => {
+  const raw = prompt.replace('- [推荐] A | Details\n- B', '\n- [推荐] A|理由\n   \n- B |二\n- C| 三\n- D  |  四\n- E\n- F\n');
+  expect(parseChatChoices(raw)?.choices.items).toEqual([
+    { id: '1', label: 'A', description: '理由', recommended: true },
+    { id: '2', label: 'B', description: '二' },
+    { id: '3', label: 'C', description: '三' },
+    { id: '4', label: 'D', description: '四' },
+    { id: '5', label: 'E' },
+    { id: '6', label: 'F' },
+  ]);
+  expect(rozReplyBody(raw)).toBe('Choose?');
+});
+
+it('keeps the entire fence as text for malformed, unsafe or oversized options', () => {
+  for (const option of ['B|', 'B |', 'B |   ', '|理由', 'B||理由', 'B|一|二', 'B | link | action', 'B|理由|', '<img>',
+    '文'.repeat(81), 'B|' + '文'.repeat(161), 'B\n\t', 'B\n\u2028', 'B\n\ufeff', ' A |duplicate']) {
+    const raw = prompt.replace('- B', '- ' + option);
+    expect(parseChatChoices(raw), option).toBeUndefined();
+    expect(rozReplyBody(raw)).toBe(raw);
+  }
+  for (const unsafe of ['\t', '\u0000', '\u202e', '\u2028', '\u2029', '<', '>', 'https://x', 'HTTP://x', 'JavaScript:', 'data:', '](']) {
+    for (const option of ['B' + unsafe + '|理由', 'B|' + unsafe + '理由']) {
+      expect(parseChatChoices(prompt.replace('- B', '- ' + option)), option).toBeUndefined();
+    }
+  }
+});
+
+it('counts blank lines toward the 4096-byte fence limit before filtering them', () => {
+  const padding = 4096 - new TextEncoder().encode('\n' + fence + '\n').length;
+  const raw = prompt.replace('- B', ' '.repeat(padding) + '\n- B');
+  expect(parseChatChoices(raw)?.choices.items).toHaveLength(2);
+  expect(parseChatChoices(raw.replace('- B', '\n- B'))).toBeUndefined();
 });
 
 it('removes choices before bounding a long quoted question', () => {
@@ -52,7 +94,7 @@ it('removes choices before bounding a long quoted question', () => {
 
 it('bounds plain answer data and rejects duplicates, extra capabilities and control characters', () => {
   for (const item of [{ label: 'A' }, { id: 'a' }, { label: ' ' }, { label: 'url https://example.test' },
-    { id: 'x'.repeat(33) }, { description: 'x'.repeat(101) }, { description: 'line\nbreak' }, { callback: 'wrong' },
+    { id: 'x'.repeat(33) }, { label: 'x'.repeat(81) }, { description: 'x'.repeat(161) }, { description: 'line\nbreak' }, { callback: 'wrong' },
     { recommended: 1 }, { label: 'a'.padEnd(4100) }]) {
     expect(parseRozChoices({ mode: 'multiple', items: [choices.items[0], { ...choices.items[1], ...item }] })).toBeUndefined();
   }

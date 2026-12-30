@@ -67,7 +67,9 @@ test('background reports stay quiet and scannable without changing the reporting
   assert.match(rozInstructions(''), /reply_to_task.*requiresApproval.*stage/);
   assert.match(task, /task\.approval.*purpose.*draft/);
   assert.doesNotMatch(task, /approvalDecision/);
-  for (const side of [true, false]) assert.match(rozInstructions('', false, side), /roz-choices/);
+  for (const side of [true, false]) {
+    assert.match(rozInstructions('', false, side), /roz-choices[\s\S]*?labels.*80.*descriptions.*160/);
+  }
   assert.match(task, /recurring automation.*task\.trackingCron.*task\.requirement.*standing authorization.*scope.*gates.*receipt/i);
   assert.match(task, /outside.*scope.*draft.*recipient.*exact content/i);
   assert.match(rozInstructions(''), /cron.*first scheduled time/i);
