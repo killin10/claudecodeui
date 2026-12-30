@@ -142,6 +142,7 @@ test('task fallback previews redact before clipping and do not truncate search, 
   db.exec("INSERT INTO roz_interactions(id,owner,task_id,prompt) VALUES('q',1,'work','确认 sk-token？')");
   const [task] = list({query:'tail-match',onlyOpenItems:true,kind:'task'});
   assert.deepEqual(task.openItems,['确认 [REDACTED]？']);
+  assert.deepEqual(list({query:'sk-secret',kind:'task'}), []);
   assert.match(task.summary,/^检查正常。\[REDACTED\]/);
   assert.ok(Array.from(task.summary).length <= 280 && task.summary.endsWith('…'));
   assert.doesNotMatch(task.summary,/\p{Surrogate}/u);

@@ -150,9 +150,9 @@ test('executor history is owner-only and read-only with both credentials; review
     INSERT INTO session_digests(session_id,owner,status,digest_version,title,summary) VALUES
     ('mine',1,'ready',2,'Mine','my digest'),('other',1,'ready',2,'Foreign','foreign digest');
     INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated) VALUES
-    ('local',1,'Local','r','c',0,'m',1),('foreign',2,'Foreign','r','c',0,'m',1);
+    ('local',1,'Local token=hidden','r','c',0,'m',1),('foreign',2,'Foreign','r','c',0,'m',1);
     INSERT INTO roz_artifacts(id,task_id,version,title,body) VALUES
-    ('local-file','local',1,'Local','report'),('foreign-file','foreign',1,'Foreign','private')`);
+    ('local-file','local',1,'Local sk-hidden','report password=hidden /api/health'),('foreign-file','foreign',1,'Foreign','private')`);
   sessionMessagesDb.save({ sessionId: 'mine', id: 'm', timestamp: new Date().toISOString(),
     provider: 'antigravity', role: 'user', kind: 'text', content: 'milestone sk-sensitive' });
   const listed = async (token: string) => {
@@ -188,7 +188,10 @@ test('executor history is owner-only and read-only with both credentials; review
       assert.equal((await read('read_session')).messages[0].content, 'milestone [REDACTED]');
       assert.deepEqual((await read('list_tasks')).map((t: { id: string }) => t.id).sort(), ['local', run.task].sort());
       assert.equal((await read('get_task')).artifacts[0].id, 'local-file');
-      assert.equal((await read('read_artifact')).body, 'report');
+      assert.equal((await read('read_artifact')).body, 'report password=[REDACTED] /api/health');
+      assert.equal((await read('get_task')).artifacts[0].title, 'Local [REDACTED]');
+      assert.equal((await read('get_task')).title, 'Local token=[REDACTED]');
+      assert.deepEqual(JSON.parse(await call(executor, 'list_tasks', { query: 'hidden' })), []);
       await call(executor, 'get_task', { taskId: 'foreign' }, true);
       await call(executor, 'read_artifact', { taskId: 'foreign', artifactId: 'foreign-file' }, true);
       await call(executor, 'read_artifact', { taskId: 'local', artifactId: 'foreign-file' }, true);
@@ -1892,7 +1895,8 @@ test('review exceptions including a crash after approval and silent success fail
       : '  ');
     if (state === 'failed') {
       assert.match(task(id).question, /run_command denied/);
-      assert.doesNotMatch(task(id).question, /private|confidential|stack|\x1b|\n/);
+      assert.match(task(id).question, /\/Users\/private\/repo/);
+      assert.doesNotMatch(task(id).question, /confidential|stack|\x1b|\n/);
     } else if (state === 'interrupted') {
       assert.equal(task(id).question, rozStrings(1).reviewFailed);
     } else {
@@ -1905,17 +1909,19 @@ test('review exceptions including a crash after approval and silent success fail
   }
 });
 
-test('unquoted paths with spaces leave no filename fragments in review questions or summaries', async () => {
-  for (const file of ['/tmp/Review Notes.txt', 'C:\\Users\\Private Folder\\Review Notes.txt']) {
+test('review questions preserve paths, links, authentication terms and commit identifiers', async () => {
+  for (const file of ['/tmp/Review Notes.txt', 'C:\\Users\\Private Folder\\Review Notes.txt',
+    'Basic auth /api/health Bearer 鉴权 https://work.test/issue/1', 'a'.repeat(40), 'b'.repeat(64)]) {
     const id = create();
     const run = start(id);
     await call(run, 'request_review');
     finish(run);
-    finish(start(id), 'failed', 'ENOENT: ' + file);
+    finish(start(id), 'failed', 'ENOENT: password=hidden ' + file);
     const { question, summary } = task(id);
     assert.equal(summary, question);
     assert.match(question, /ENOENT/);
-    assert.doesNotMatch(question, /tmp|Users|Private|Folder|Notes\.txt/);
+    assert.ok(question.includes(file));
+    assert.doesNotMatch(question, /hidden/);
   }
 });
 
@@ -1929,7 +1935,8 @@ test('review escalation clips a single sanitized line before it reaches the task
   const { question, summary } = task(id);
   assert.equal(summary, question);
   assert.match(question, /ACP error:.*失败/);
-  assert.doesNotMatch(question, /secret|private|host/);
+  assert.ok(question.includes('C:\\Users\\private\\workspace'));
+  assert.doesNotMatch(question, /secret/);
   assert.ok(question.length <= 240);
 });
 
@@ -2247,7 +2254,8 @@ test('worker submits non-plan review and surfaces only the last nonempty reply i
     const { question, summary } = task(id);
     assert.equal(summary, question);
     assert.match(question, /run_command unavailable/);
-    assert.doesNotMatch(question, /Starting review|verdict tool|host|secret/);
+    assert.ok(question.includes('https://host/?key=[REDACTED]'));
+    assert.doesNotMatch(question, /Starting review|verdict tool|secret/);
   } finally {
     await rozWorker.close();
   }

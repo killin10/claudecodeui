@@ -409,7 +409,7 @@
   "followupRefining": "다듬는 중…",
   "followupOverwrite": "항목이 변경되었습니다. 최신 내용을 편집한 내용으로 바꿀까요?",
   "followupConflict": "변경되었거나 사용할 수 없습니다. 출처를 확인하세요.",
-  "followupInvalid": "인증 정보, 경로, URL 없이 짧게 입력하세요.",
+  "followupInvalid": "인증 정보 없이 짧게 입력하세요.",
   "followupTitle": "제목",
   "followupPoint": "논의할 내용",
   "deleteConfirm": "‘{{title}}’을 삭제할까요? 향후 실행을 중지하고 작업 기록을 삭제합니다. 파일과 결과물은 보존됩니다. Follow-ups의 발췌문은 유지됩니다.",

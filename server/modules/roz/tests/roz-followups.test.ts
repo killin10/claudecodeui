@@ -285,7 +285,7 @@ test('REST edit is owner-scoped, validated, idempotent and preserves snooze', as
   const before = followups.list(1).items[0];
   const input = { ...refined, version: 2, requestId: randomUUID(), action: 'edit' };
   for (const bad of [{ title: ' ' }, { point: '' }, { title: '📘'.repeat(49) }, { point: '中'.repeat(161) },
-    { point: 'Bearer private' }, { title: '/private/file' }, { until: Date.now() }, { requestId: '' }])
+    { point: 'Bearer private' }, { title: '/private/file?token=hidden' }, { until: Date.now() }, { requestId: '' }])
     await assert.rejects(followups.write(1, { ...input, ...bad }, id), { statusCode: 400 });
   await assert.rejects(followups.write(2, input, id), { statusCode: 404 });
   const ack = await followups.write(1, input, id);
@@ -683,24 +683,21 @@ test('legacy source exposes only a clipped, redacted excerpt without a native bi
   assert.equal(row.href, '/roz?followupSource=' + id);
 });
 
-test('single-segment routes and commands are not file paths in either capture mode', () => {
-  const title = '从 /workspace 进入会话';
-  const point = '要不要保留 /workspace？';
-  const manual = followups.create(1, { ...message(), title, point });
-  assert.equal(followups.list(1).items.find((row) => row.id === manual.id)?.point, point);
+test('technical references survive capture and source previews mask just credentials before clipping', () => {
+  const title = 'Basic auth /api/health Bearer 鉴权';
+  const point = 'https://work.test/t/24 ' + 'a'.repeat(40) + ' ' + 'b'.repeat(64);
+  const body = point + '\npassword="hidden word" /tmp/log ?token=hidden&ok=1 Cookie: id=hidden; sid=hidden 结束';
+  const { id } = followups.create(1, { ...message(body), title, point });
+  assert.partialDeepStrictEqual(followups.list(1).items[0], { title, point });
+  const { excerpt } = followups.source(1, id);
+  assert.ok(excerpt.startsWith(point));
+  assert.match(excerpt, /\/tmp\/log .*&ok=1 .*结束/);
+  assert.doesNotMatch(excerpt, /hidden|\bword\b/);
   process.env.ROZ_FOLLOWUPS_MODE = 'auto';
-  assert.equal(deliver(start(), { title: 'Discuss /btw', point: '在 /roz 里直接处理吗？' }).followupEffect, 'created');
-  for (const path of [
-    '/private/path',
-    '~/secret',
-    './config',
-    '../private',
-    'C:\\keys',
-    'D:/secret',
-    '\\\\host\\share',
-  ]) {
-    assert.throws(() => followups.create(1, { ...message(), title: 'Check ' + path }), { statusCode: 400 });
-    assert.equal(deliver(start(), { title: 'Ignore', point: path }).followupEffect, 'skipped');
+  assert.equal(deliver(start(), { title: 'Check C:\\repo\\file', point }).followupEffect, 'created');
+  for (const value of ['https://work.test/?sig=hidden', 'Cookie: id=hidden', 'Bearer private', 'ck_hidden']) {
+    assert.throws(() => followups.create(1, { ...message(), title: value }), { statusCode: 400 });
+    assert.equal(deliver(start(), { title: 'Ignore', point: value }).followupEffect, 'skipped');
   }
   assert.equal(followups.list(1).items.length, 2);
 });
@@ -719,10 +716,10 @@ test('short fresh items cap at three; snooze restore cannot extend beyond tomorr
   assert.equal(followups.list(1).items.find((i) => i.id === id)?.snoozedUntil, until);
   for (const value of [
     'token=ABC',
-    'https://example.test',
+    'https://example.test?key=private',
     't\u0000est',
     'ghp_not_saved',
-    '/private/path',
+    '/private/path?signature=private',
     'ok\nBAD',
   ]) {
     assert.throws(() => followups.create(1, { ...message(), point: value }), { statusCode: 400 });

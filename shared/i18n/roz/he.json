@@ -409,7 +409,7 @@
   "followupRefining": "מעבד…",
   "followupOverwrite": "הפריט השתנה. להחליף את הטקסט העדכני בעריכות שלך?",
   "followupConflict": "השתנה או לא זמין. יש לבדוק את המקור ולנסות שוב.",
-  "followupInvalid": "טקסט קצר ללא פרטי גישה, נתיבים או כתובות URL.",
+  "followupInvalid": "טקסט קצר ללא פרטי גישה.",
   "followupTitle": "כותרת",
   "followupPoint": "נושא לדיון",
   "deleteConfirm": "למחוק את המשימה „{{title}}“? הרצות עתידיות יופסקו ורשומת המשימה תימחק. הקבצים והתוצרים יישמרו. הקטעים ב־Follow-ups יישמרו.",

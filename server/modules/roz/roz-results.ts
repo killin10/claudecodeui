@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { stripVTControlCharacters } from 'node:util';
 
 import { rozDb } from '@/modules/database/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
@@ -144,7 +143,7 @@ function persistArtifacts(origin: RozRun, reportId: string, eventId: number, art
     const version = rozDb.insertArtifact(randomUUID(), origin.task, origin.id, reportId, eventId, entry.title, entry.body);
     afterCommit(() => {
       void rozWorkspace.writeArtifact(origin.owner, origin.task, version, entry.body).catch((error) => {
-        console.warn('[Roz] Could not write artifact file:', error);
+        console.warn('[Roz] Could not write artifact file:', redactSessionText(String(error)));
       });
     });
   }
@@ -289,14 +288,7 @@ export function reportResult(origin: RozRun, reportId: string, result: Record<st
 // Redact before clipping so a truncated credential cannot escape matching.
 function reviewFailureQuestion(owner: number, output: string, reported: boolean) {
   const strings = rozStrings(owner);
-  const reason = redactSessionText(stripVTControlCharacters(output).trim().split(/[\r\n\u2028\u2029]/, 1)[0])
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-    .replace(/(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)s?["']?\s*[:=].*$/i, '[REDACTED]')
-    .replace(/--(?:token|password|api-key|secret)\s+.*$/i, '[REDACTED]')
-    .replace(/\b(?:basic|bearer)\s+\S+|[\w.-]{32,}/gi, '[REDACTED]')
-    .replace(/(["'\x60])(?:[a-z]:|~|\.\.?)?[\\/].*?\1/gi, '[…]')
-    // An unquoted path may contain spaces; its end cannot be inferred safely.
-    .replace(/(?:\w+:\/\/|[a-z]:[\\/]|(?:~|\.\.?)?[\\/]).*$/i, '[…]')
+  const reason = redactSessionText(output).trim().split(/[\r\n\u2028\u2029]/, 1)[0]
     .replace(/\s+/g, ' ').trim();
   if (!reason && reported) return strings.reviewFailed;
   const question = strings.reviewFailed + ' ' + (reason || strings.reviewMissingVerdict);
@@ -326,6 +318,7 @@ export function settle(
     const ending = rozDb.isRunEndRequested(run.id);
     const stats = run.task && state !== 'cancelled' && state !== 'interrupted'
       ? runObservations.peek(run) : undefined;
+    if (!ok) output = redactSessionText(output);
     if (!rozDb.settleActiveRun(run.id, state, ok ? '' : output, usage, stats)) return;
     if (run.task) afterCommit(() => runObservations.release(run));
     if (!run.task) {

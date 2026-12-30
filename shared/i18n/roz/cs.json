@@ -409,7 +409,7 @@
   "followupRefining": "Upřesňuji…",
   "followupOverwrite": "Položka se změnila. Nahradit nejnovější text vašimi úpravami?",
   "followupConflict": "Změněno nebo nedostupné. Zkontrolujte zdroj a zkuste to znovu.",
-  "followupInvalid": "Krátký text bez přihlašovacích údajů, cest a URL.",
+  "followupInvalid": "Krátký text bez přihlašovacích údajů.",
   "followupTitle": "Název",
   "followupPoint": "K diskusi",
   "deleteConfirm": "Smazat úlohu „{{title}}“? Další spuštění se zastaví a záznam úlohy se odstraní. Soubory a výstupy zůstanou zachovány. Výňatky ve Follow-ups zůstanou.",

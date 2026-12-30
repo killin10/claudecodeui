@@ -114,6 +114,21 @@ test('only committed human-facing events reach desktop and carry semantic realti
   }
 });
 
+test('desktop previews mask the task label and report before shortening', async t => {
+  const { recordTaskEvent } = await import('../roz-events.js');
+  const run = start(create('Review /api/health sk-hidden'));
+  const { messages, close } = captureNotifications();
+  t.after(close);
+  recordTaskEvent(run, 'question', 'Bearer hidden https://work.test/?token=hidden&ok=1 password=hidden retry?');
+  recordTaskEvent(run, 'question', '[工单](https://host/?signature=hidden) Authorization: Bot hidden /api/health');
+  assert.equal(messages[1].body, 'Needs your reply: 工单 [REDACTED] /api/health');
+  assert.equal(messages[0].title, 'Review /api/health [REDACTED]');
+  assert.match(messages[0].body, /&ok=1 .*retry/);
+  assert.doesNotMatch(JSON.stringify(messages), /hidden/);
+  const { taskEvents } = await import('../roz-events.js');
+  assert.doesNotMatch(JSON.stringify(taskEvents(1, 0)), /hidden/);
+});
+
 test('draft tables stay on the timeline while notifications and outstanding questions stay focused', async t => {
   const { taskEvents, taskContext } = await import('../roz-events.js');
   const { messages, close } = captureNotifications();

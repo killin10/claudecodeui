@@ -93,9 +93,12 @@ const latestSessions = `${latestExecutor('session_id')} AS latestSessionId,
     AND r.session_id IS NOT NULL ORDER BY r.seq DESC, r.created_at DESC, r.id DESC LIMIT 1) AS latestReviewSessionId`;
 
 /** Shared SQL projection on `roz_tasks t` keeping full backwards-compatible `RozTask` DTO fields. */
-const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thread_id AS originThreadId,
+const taskProjection = (slim: boolean, display = false) => {
+  // Keep the task used for execution intact. Lists search the same masked fields they display.
+  const field = (sql: string) => display ? `roz_read_text(${sql})` : sql;
+  return `t.id, t.owner, ${field('t.title')} AS title, t.origin_thread_id AS originThreadId,
   ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
-  t.revision, t.status, t.summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
+  t.revision, t.status, ${field('t.summary')} AS summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron'
     AND tr.enabled=1 AND tr.sensor_state IS NOT NULL) AS sensorBound,
@@ -122,7 +125,7 @@ const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thre
     WHERE tr.task_id = t.id AND tr.kind = 'deadline' AND tr.enabled = 1 AND tr.next_fire_at > 0
   ), 0) AS deadline,
   COALESCE((
-    SELECT i.prompt FROM roz_interactions i
+    SELECT ${field('i.prompt')} FROM roz_interactions i
     WHERE i.task_id = t.id AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS question,
@@ -131,12 +134,13 @@ const taskProjection = (slim: boolean) => `t.id, t.owner, t.title, t.origin_thre
     WHERE i.task_id = t.id AND i.status = 'pending'
     ORDER BY i.rowid DESC LIMIT 1
   ), '') AS questionId`;
+};
 
 const ROZ_TASK_PROJECTION_SQL = taskProjection(false);
 
 // Only inspect unfinished turns. A later queued follow-up must not hide an active turn,
 // and a completed report must not keep its old turn visible during executor cleanup.
-const displayProjection = (slim: boolean) => `${taskProjection(slim)},
+const displayProjection = (slim: boolean) => `${taskProjection(slim, true)},
   ${latestExecutor('state')} AS latestSessionRunState,
   (SELECT i.timeline_entry_id FROM roz_interactions i
     WHERE i.task_id = t.id AND i.owner = t.owner AND i.status = 'pending'
@@ -153,8 +157,8 @@ const LIST_OUTPUTS = `(SELECT a.id FROM roz_artifacts a WHERE a.task_id=t.id ORD
 const SLIM_LIST = `SELECT t.rowid AS listOrder, ${displayProjection(true)}, ${LIST_OUTPUTS} FROM roz_tasks t`;
 // MCP and restricted reads use identical ordering and literal title matching.
 // Only search labels the caller is allowed to see.
-const taskSearch = (title: string, visibility: string) => `FROM roz_tasks t
-  WHERE t.owner=? AND ${visibility} AND instr(lower(${title}),lower(?))>0 AND (?='' OR t.status=?)
+const taskSearch = (visibility: string) => `FROM roz_tasks t
+  WHERE t.owner=? AND ${visibility} AND instr(lower(roz_read_text(t.title)),lower(?))>0 AND (?='' OR t.status=?)
   AND t.updated BETWEEN ? AND ? ORDER BY t.updated DESC, t.rowid DESC LIMIT ? OFFSET ?`;
 const CLOSED = "t.status IN ('completed','stopped')";
 
@@ -199,7 +203,7 @@ function decodeTask({ depends_on, review_policy, worktree, sensorBound, ...row }
 function attachDependencies(owner: number, tasks: RozTask[]) {
   const ids = new Set(tasks.flatMap(task => task.dependsOn ?? []));
   if (!ids.size) return;
-  const rows = getConnection().prepare(`SELECT id, title, status FROM roz_tasks
+  const rows = getConnection().prepare(`SELECT id, roz_read_text(title) AS title, status FROM roz_tasks
     WHERE owner = ? AND deletion = 0 AND id IN (SELECT value FROM json_each(?))`)
     .all(owner, JSON.stringify([...ids])) as NonNullable<RozTask['dependencies']>;
   const byId = new Map(rows.map(row => [row.id, row]));
@@ -349,7 +353,7 @@ export const rozTasksDb = {
     const rows = getConnection()
       .prepare(
         `SELECT ${TASK_DISPLAY_PROJECTION_SQL}, ${LIST_OUTPUTS}
-          ${taskSearch('t.title', threadId !== undefined ? visible + ' AND t.origin_thread_id IS ?' : visible)}`,
+          ${taskSearch(threadId !== undefined ? visible + ' AND t.origin_thread_id IS ?' : visible)}`,
       )
       .all(owner, ...(threadId !== undefined ? [threadId] : []), query, status, status, since, until, limit, offset) as TaskDisplayRow[];
     const now = Date.now();
@@ -360,8 +364,8 @@ export const rozTasksDb = {
 
   // Keep task inputs, workspace configuration and artifact bodies out of API key queries.
   readTaskIndex(owner: number, query: string, status: string, since: number, until: number, limit: number, offset: number) {
-    return getConnection().prepare(`SELECT t.id, roz_read_title(t.title) AS title, t.status, t.updated
-      ${taskSearch('roz_read_title(t.title)', 't.deletion=0')}`)
+    return getConnection().prepare(`SELECT t.id, roz_read_text(t.title) AS title, t.status, t.updated
+      ${taskSearch('t.deletion=0')}`)
       .all(owner, query, status, status, since, until, limit, offset) as Array<Pick<RozTask, 'id' | 'title' | 'status' | 'updated'>>;
   },
 
@@ -376,7 +380,7 @@ export const rozTasksDb = {
   },
 
   readArtifactIndex(owner: number, id: string) {
-    return getConnection().prepare(`SELECT a.id, a.version, roz_read_title(a.title) AS title
+    return getConnection().prepare(`SELECT a.id, a.version, roz_read_text(a.title) AS title
       FROM roz_artifacts a JOIN roz_tasks t ON t.id=a.task_id
       WHERE t.owner=? AND t.id=? AND t.deletion=0 ORDER BY a.version DESC`)
       .all(owner, id) as Array<Pick<RozArtifact, 'id' | 'version' | 'title'>>;

@@ -191,13 +191,19 @@ test('non-deliveries, deleted and invalid events never fall back to main message
   view.unmount();
 });
 
-test('keep slash commands and single-segment routes, but request edits for local paths', () => {
+test('capture technical text but request edits for credentials before sentence splitting', () => {
   const title = '从 /workspace 进入会话';
-  for (const point of ['要不要保留 /workspace？', '在 /roz 里直接处理吗？', 'Use /btw?']) {
+  for (const point of ['在 /roz 里直接处理吗？', 'Use /btw?', 'Basic auth /api/health Bearer 鉴权', 'C:\\keys',
+    'https://work.test/t/123?view=all&tab=1', 'a'.repeat(40), 'b'.repeat(64)]) {
     expect(extractFollowup(title + '。' + point)).toEqual({ title: title + '。', point, review: false });
   }
-  for (const path of ['/private/path', '~/secret', './file', '../secret', 'C:\\keys', 'D:/secret', '\\\\host\\share']) {
-    expect(extractFollowup('Check ' + path)).toEqual({ title: '', point: '', review: true });
+  expect(extractFollowup('排查 /api/health。密码 password=hidden。是否重试？'))
+    .toEqual({ title: '排查 /api/health。', point: '是否重试？', review: false });
+  for (const secret of ['Bearer hidden', 'Basic dTpw', 'https://work.test/t?token=hidden', 'Cookie: sid=hidden',
+    '-----BEGIN PRIVATE KEY-----\nhidden\n-----END PRIVATE KEY-----']) {
+    const draft = extractFollowup('Check ' + secret);
+    expect(draft.review).toBe(true);
+    expect(JSON.stringify(draft)).not.toContain('hidden');
   }
 });
 

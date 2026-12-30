@@ -409,7 +409,7 @@
   "followupRefining": "Reformulation…",
   "followupOverwrite": "Cet élément a changé. Remplacer le texte actuel par vos modifications ?",
   "followupConflict": "Modifié ou indisponible. Vérifiez la source et réessayez.",
-  "followupInvalid": "Texte court sans secrets, chemins ni URL.",
+  "followupInvalid": "Texte court sans secrets.",
   "followupTitle": "Titre",
   "followupPoint": "Point à discuter",
   "deleteConfirm": "Supprimer « {{title}} » ? Les exécutions futures seront arrêtées et la tâche supprimée. Les fichiers et les livrables seront conservés. Les extraits dans Follow-ups seront conservés.",

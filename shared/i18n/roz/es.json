@@ -409,7 +409,7 @@
   "followupRefining": "Afinando…",
   "followupOverwrite": "Este elemento ha cambiado. ¿Reemplazar el texto más reciente con tus cambios?",
   "followupConflict": "Cambió o no está disponible. Comprueba el origen e inténtalo de nuevo.",
-  "followupInvalid": "Texto breve sin credenciales, rutas ni URL.",
+  "followupInvalid": "Texto breve sin credenciales.",
   "followupTitle": "Título",
   "followupPoint": "Tema pendiente",
   "deleteConfirm": "¿Eliminar «{{title}}»? Se detendrán las ejecuciones futuras y se eliminará el registro de la tarea. Se conservarán los archivos y los resultados. Los extractos de Follow-ups se conservan.",

@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
 
 import { providerCapabilitiesService, providerRuntimeService } from '@/modules/providers/index.js';
 import { sessionControlService, submissionDispatcher } from '@/modules/session-control/index.js';
@@ -850,35 +849,9 @@ function list(owner: number, filters: Record<string, unknown> = {}, offset = 0, 
   return rozDb.listTasks(owner, ...taskFilters(filters), limit, offset, threadId, view);
 }
 
-// Match sensitive names, not arbitrary business keys like event_key. Consume
-// just one quoted or unquoted value so adjacent JSON and log fields survive.
-const credentialName = /(?:authorization|cookie|_pass|password|passwd|secret|token|api[ _-]?key|access[_-]?key(?:[_-]?id)?|(?:private|signing|secret|encryption|auth)[_-]?key|credential|capability|database_url|\bauth)s?(?:_file)?/;
-const separator = /\\?["']?[ \t]*(?:[:=]|：(?=[ \t]*[\w"']))[ \t]*/;
-const credentialFlag = /--(?:[\w-]+-)?(?:token|secret|password|api-key|cookie|credential)[ \t]+/;
-const credentialValue = /"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|\[REDACTED\]|[^\s,;}"']+/;
-const assignedCredential = new RegExp(
-  `(${credentialName.source}${separator.source}|${credentialFlag.source})(${credentialValue.source})`, 'gi',
-);
-
-// Provider errors and task reports are free text. Scrub before clipping, preserving
-// ordinary paths, URLs, stack traces and subsequent lines of the diagnostic.
+// Redact the entire diagnostic before truncation so partial credentials cannot escape.
 function diagnosticText(value: string) {
-  const plain = stripVTControlCharacters(value)
-    .replace(/[\p{Cc}\p{Cf}]/gu, char => '\n\r\t'.includes(char) ? char : '');
-  const text = redactSessionText(plain)
-    .replace(/\bck_[\w-]+|\b[a-f\d]{64}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\b(?:github_pat_|glpat-|xox[baprs]-)[\w-]+/gi, '[REDACTED]')
-    .replace(/(\b[a-z][\w+.-]{0,31}:\/\/)[^/\s@]+@/gi, '$1[REDACTED]@')
-    // Raw auth and cookie headers may carry several values. Quoted fields are handled below.
-    .replace(/(\b(?:authorization|(?:set-)?cookie)[ \t]*[:=][ \t]*)(?!["'\s])[^\r\n]+/gi, '$1[REDACTED]')
-    .replace(/\bCookie[ \t]+[\w.-]+=[^\r\n]+/gi, '[REDACTED]')
-    .replace(/^[ \t]*(?:x-api-key|API_KEY)[ \t]+[\w.+/-]+[ \t]*$/gim, '[REDACTED]')
-    .replace(/\bBasic[ \t]+([a-z\d+/]+={0,2})/gi, (match, token: string) =>
-      token.length >= 16 || Buffer.from(token, 'base64').includes(':') ? '[REDACTED]' : match)
-    .replace(assignedCredential, (match, prefix: string, value: string) => {
-      if (/^(true|false|null)$/i.test(value)) return match;
-      const quote = /^["']/.test(value) ? value[0] : '';
-      return prefix + quote + '[REDACTED]' + quote;
-    });
+  const text = redactSessionText(value);
   return text.length <= 4096 ? text : text.slice(0, 4095).replace(/[\uD800-\uDBFF]$/, '') + '…';
 }
 
@@ -980,6 +953,7 @@ function taskList(owner: number, term: string, scope: RozTaskScope, offset: numb
 function runPage(owner: number, id: string, beforeRun?: string) {
   const limit = 30;
   const runs = rozDb.listTaskRuns(owner, id, { limit: limit + 1, beforeRun });
+  for (const run of runs) run.error = redactSessionText(run.error);
   if (runs.length <= limit) return { runs };
   runs.pop();
   return { runs, beforeRun: runs[limit - 1].id };
@@ -988,6 +962,11 @@ function runPage(owner: number, id: string, beforeRun?: string) {
 function detail(owner: number, id: string): RozDetail {
   const item = rozDb.getTaskForDisplay(owner, id) ?? invalid('taskMissing', 404);
   const artifacts = rozDb.listTaskArtifacts(id);
+  // Mask complete bodies before a history reader can request an arbitrary slice.
+  for (const artifact of artifacts) {
+    artifact.title = redactSessionText(artifact.title);
+    artifact.body = redactSessionText(artifact.body);
+  }
   // While a workspace move is in progress, newly-reported artifacts are materialized
   // into the target directory during migration; omit paths until the move settles.
   const directory = rozDb.isWorkspaceMoving(owner) ? '' : rozDb.getWorkspacePath(owner);
@@ -998,6 +977,8 @@ function detail(owner: number, id: string): RozDetail {
   const conversationEvent = rozDb.getLatestTaskConversationEventId(owner, id, item.questionId);
   // Progress and delivery already have task-local summaries. Questions are posted to the main conversation.
   const questions = rozDb.listTaskQuestions(owner, id);
+  const messages = rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200);
+  for (const entry of [...questions, ...messages]) entry.body = redactSessionText(entry.body);
   const files = rozDb.listTaskOutputFiles(id).map(outputFileView);
   const triggers = rozDb.listTaskTriggers(id);
   return {
@@ -1007,7 +988,7 @@ function detail(owner: number, id: string): RozDetail {
     conversationEvent,
     task: item.worktree && item.worktree.state !== 'invalid'
       ? { ...item, worktree: { ...item.worktree, effectiveCwd: effectiveCwd(item) } } : item,
-    messages: rozDb.listMessages(owner, id, Number.MAX_SAFE_INTEGER, 200),
+    messages,
     questions,
     artifacts,
     runCount,

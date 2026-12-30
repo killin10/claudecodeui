@@ -409,7 +409,7 @@
   "followupRefining": "提炼中…",
   "followupOverwrite": "内容已更新。要用你的修改替换下面的最新内容吗？",
   "followupConflict": "内容已变化或不可用，请核对来源后重试。",
-  "followupInvalid": "请用简短文字，不要包含凭证、路径或网址。",
+  "followupInvalid": "请用简短文字，不要包含凭证。",
   "followupTitle": "题目",
   "followupPoint": "待讨论",
   "deleteConfirm": "删除“{{title}}”？后续执行将停止，任务记录会移除，交付文件和产物会保留。 Follow-ups 中的独立摘录会保留。",

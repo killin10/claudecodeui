@@ -409,7 +409,7 @@
   "followupRefining": "Wird präzisiert…",
   "followupOverwrite": "Der Eintrag wurde geändert. Den aktuellen Text durch deine Änderungen ersetzen?",
   "followupConflict": "Geändert oder nicht verfügbar. Quelle prüfen und erneut versuchen.",
-  "followupInvalid": "Kurztext ohne Zugangsdaten, Pfade oder URLs.",
+  "followupInvalid": "Kurztext ohne Zugangsdaten.",
   "followupTitle": "Titel",
   "followupPoint": "Offene Frage",
   "deleteConfirm": "„{{title}}“ löschen? Weitere Ausführungen werden gestoppt und der Aufgabeneintrag entfernt. Dateien und Ergebnisse bleiben erhalten. Auszüge in Follow-ups bleiben erhalten.",

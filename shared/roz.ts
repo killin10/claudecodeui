@@ -1,16 +1,16 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
+import { redactCredentials } from './credentials.js';
+
 //----------------- ROZ FOLLOW-UPS ------------
 /** Local time thresholds, in milliseconds. Only the server chooses write timestamps. */
 export const FOLLOWUP_DAY = 86_400_000;
 /** Auto capture stops at seven; user-initiated additions have a separate hard limit. */
 export const FOLLOWUP_LIMITS = { auto: 7, manual: 20, title: 48, point: 160, excerpt: 4096, stale: 14 * FOLLOWUP_DAY } as const;
-/** Share the excerpt guard across extraction and admission. A bare route such as
- * /workspace is not a local path; absolute paths must have another segment. */
+/** The browser and server reject credential-bearing or already masked card text.
+ * Source excerpts can still display the safe portions of such messages. */
 export function unsafeFollowupText(value: string): boolean {
-  const path = /(?:^|\s)(?:(?:~|\.\.?|[a-z]:)[/\\]\S|\\\S|\/[^/\s]+\/[^/\s]+)/i;
-  const sensitive = /(?:\w+:\/\/|www\.|\bbearer\s|[\w+/=-]{40,}|(?:password|secret|token|api[_-]?key)\s*[:=]|\[REDACTED\])/i;
-  return path.test(value) || sensitive.test(value);
+  return /\[REDACTED\]/i.test(value) || redactCredentials(value) !== value;
 }
 
 /** Owner-scoped timeline entry, task or app session. Manual refs are opaque server-generated IDs. */

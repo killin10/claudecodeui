@@ -62,8 +62,7 @@ function text(value: unknown, max: number) {
     value.length > 2 * max + 16 ||
     Array.from(value.trim()).length > max ||
     /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) ||
-    unsafeFollowupText(value) ||
-    sourceText(value) !== value
+    unsafeFollowupText(value)
   )
     fail();
   return value.trim();
@@ -90,9 +89,9 @@ function item(row: Row, now: number): Followup {
     id,
     version,
     ...(version === 1 && refining.has(id) && { refining: true }),
-    title,
+    title: sourceText(title),
     // The v1 table requires a nonempty point. Don't repeat a title-only entry in cards or drafts.
-    point: point === title && kind !== 'task_delivery' && kind !== 'main_message' ? '' : point,
+    point: point === title && kind !== 'task_delivery' && kind !== 'main_message' ? '' : sourceText(point),
     anchor: { kind, ref },
     updatedAt,
     snoozedUntil,
@@ -101,7 +100,7 @@ function item(row: Row, now: number): Followup {
       available: !!row.available,
       ...(row.threadId && { threadId: row.threadId }),
       href: row.available ? href : null,
-      ...(row.source_excerpt && { excerpt: row.source_excerpt }),
+      ...(row.source_excerpt && { excerpt: sourceText(row.source_excerpt) }),
     },
   };
 }
@@ -127,16 +126,8 @@ function list(owner: number): FollowupSnapshot {
   return { serverNow, mode: mode(), items };
 }
 
-// Mask credential assignments before clipping; a preview can split a token mid-value.
-function sourceText(body: string) {
-  return redactSessionText(body)
-    .replace(/(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|credential)s?["']?\s*[:=].*$/gim, '[REDACTED]')
-    .replace(/--(?:token|password|api-key|secret)\s+.*$/gim, '[REDACTED]')
-    // Headers are covered above. A bare Basic credential encodes "user:password";
-    // don't mistake ordinary phrases like "Basic auth setup" for credentials.
-    .replace(/\bBasic\s+([A-Za-z0-9+/]+={0,2})/gi, (match, token: string) =>
-      token.length >= 16 || Buffer.from(token, 'base64').includes(':') ? '[REDACTED]' : match);
-}
+// Mask before clipping; the Side Chat source preview shares this boundary.
+const sourceText = redactSessionText;
 
 function source(owner: number, id: number): FollowupSource {
   positive(id);
@@ -243,7 +234,7 @@ function insert(owner: number, anchor: FollowupAnchor, title: string, point: str
   if (auto && (sameTitle || live.some((r) => r.taskId === origin?.taskId))) fail('duplicate', 409);
   // Retain only a safe, short task label, never a task body or a session transcript.
   const label = anchor.kind === 'task' && origin ? redactSessionText(origin.body).trim() : '';
-  const excerpt = label && !unsafeFollowupText(label) && !/[\p{Cc}\p{Cf}]/u.test(label) ? clip(label, limits.title) : null;
+  const excerpt = label && !/[\p{Cc}\p{Cf}]/u.test(label) ? clip(label, limits.title) : null;
   // Direct links have no timeline button to reopen them. Only an admitted replacement
   // consumes the closed anchor, in the same transaction and with a fresh ID for stale undo.
   if (existing) {
@@ -287,7 +278,7 @@ Summarize the bookmarked message using the previous user question only as contex
 Use the same language as the message. Return only a JSON object {"title":"...","point":"..."}.
 title: a specific noun phrase of 10–24 characters naming the topic. Omit conversational lead-ins such as “聊过” or “基于当前代码”.
 point: one sentence (at most ${limits.point} characters) explaining the background and what to follow up on.
-Do not invent decisions or include secrets, paths, URLs, Markdown or redacted values.\n`;
+Do not invent decisions or include secrets, Markdown or redacted values. Keep relevant paths, issue links and commit IDs.\n`;
 
 async function refine(owner: number, anchor: FollowupAnchor, { id, version }: FollowupReceipt, io: typeof model) {
   const controller = new AbortController();

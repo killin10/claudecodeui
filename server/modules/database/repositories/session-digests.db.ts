@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import type { Database } from 'better-sqlite3';
 
+import { redactSessionText } from '@/shared/index.js';
+
 import { getConnection } from '../connection.js';
 
 import { digestReason, digestRuleJoins } from './digest-exclusion.js';
@@ -36,7 +38,7 @@ export function initializeSessionDigests(db: Database) {
     return Number(relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
   });
   db.function('digest_search_text', { deterministic: true, varargs: true },
-    (...fields: (string | null)[]) => fields.join(' ').toLowerCase());
+    (...fields: (string | null)[]) => fields.map(field => field && redactSessionText(field)).join(' ').toLowerCase());
   db.transaction(() => {
     db.exec(schema);
     // Profile migration has finished. Remove the obsolete setting without creating session overrides.

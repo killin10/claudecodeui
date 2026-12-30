@@ -409,7 +409,7 @@
   "followupRefining": "Menyempurnakan…",
   "followupOverwrite": "Item ini berubah. Ganti teks terbaru dengan suntingan Anda?",
   "followupConflict": "Berubah atau tidak tersedia. Periksa sumber lalu coba lagi.",
-  "followupInvalid": "Gunakan teks singkat tanpa kredensial, jalur, atau URL.",
+  "followupInvalid": "Gunakan teks singkat tanpa kredensial.",
   "followupTitle": "Judul",
   "followupPoint": "Pokok bahasan",
   "deleteConfirm": "Hapus “{{title}}”? Eksekusi berikutnya akan dihentikan dan catatan tugas dihapus. Berkas dan hasil tetap disimpan. Kutipan di Follow-ups tetap disimpan.",

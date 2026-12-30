@@ -68,10 +68,10 @@ function selected(owner: number, source: RozThreadSource | null) {
     ? rozDb
         .listEventArtifactsForEntries([Number(ref)])
         .filter((a) => a.task === task.id)
-        .map(({ id, title, version }) => ({ id, title, version }))
+        .map(({ id, title, version }) => ({ id, title: followups.sourceText(title), version }))
     : [];
   return {
-    title: task?.title ?? title(excerpt, 22),
+    title: task ? followups.sourceText(task.title) : title(excerpt, 22),
     excerpt,
     taskId: task?.id,
     artifacts,

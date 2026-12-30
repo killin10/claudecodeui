@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { rozDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionControlService } from '@/modules/session-control/index.js';
-import { rozProviders, type RozExecution, type RozRun } from '@/shared/index.js';
+import { redactSessionText, rozProviders, type RozExecution, type RozRun } from '@/shared/index.js';
 
 import { FOLLOWUP_LIMITS } from '../../../shared/roz.js';
 
@@ -390,6 +390,8 @@ function readHistory(owner: number, name: string, args: Record<string, unknown>,
   if (name === 'get_task')
     return {
       ...detail.task,
+      requirement: redactSessionText(detail.task.requirement),
+      criteria: redactSessionText(detail.task.criteria),
       ...(detail.task.worktree && { files: detail.files }),
       artifacts: detail.artifacts.map(({ id, title, version }) => ({ id, title, version })),
     };

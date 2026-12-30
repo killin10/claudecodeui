@@ -409,7 +409,7 @@
   "followupRefining": "要約中…",
   "followupOverwrite": "内容が更新されました。最新の内容を編集したテキストで上書きしますか？",
   "followupConflict": "変更されたか利用できません。引用元を確認してください。",
-  "followupInvalid": "認証情報、パス、URL を含まない短い文章にしてください。",
+  "followupInvalid": "認証情報を含まない短い文章にしてください。",
   "followupTitle": "タイトル",
   "followupPoint": "論点",
   "deleteConfirm": "「{{title}}」を削除しますか？今後の実行を停止し、タスク記録を削除します。ファイルと成果物は保持されます。 Follow-ups の抜粋は残ります。",

@@ -108,7 +108,7 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
       { at: '2026-01-02', durationMs: 30, status: 'error', reason: 'BAD_EXIT', newEvents: 0 },
       { at: '2026-01-01', durationMs: 20, status: 'queued', reason: 'new_events', newEvents: 1, runId: 'b' },
     ] },
-    artifacts: [{ id: 'c', version: 2, title: '[REDACTED]' }, { id: 'a', version: 1, title: 'Index' }],
+    artifacts: [{ id: 'c', version: 2, title: '/Users/private/report' }, { id: 'a', version: 1, title: 'Index' }],
     link: '/roz/tasks/mine',
   });
   const runs = '/tasks/mine/runs?maxItems=1';
@@ -133,6 +133,7 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
   await t.test('diagnostics preserve auth errors, business keys and non-secret fields on the same line', async () => {
     const message = [
       'A valid x-api-key is required.', 'HTTP 401: authorization failed for user',
+      '排查 /api/health Bearer 鉴权 https://tickets.test/work/32', 'commit ' + 'b'.repeat(40), 'a'.repeat(64),
       'Cookie expired, please sign in', 'Basic auth failed', 'basic check failed',
       'event_key: mr-123, status: failed', 'primary_key: id', 'cache_key: abc', 'report_key: def',
       '{"status":401,"auth":false,"message":"upstream timeout"}', 'Token：已过期，请重新登录', 'oauth: refresh failed',
@@ -151,7 +152,7 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
       'Set-Cookie: session=hidden5', 'X-API-Key: hidden6', 'CLOUDCLI_API_KEY=hidden7',
       '{"accessToken":"hidden8"}', '--password hidden9', 'OPENAI_API_KEY="hidden10 with spaces"',
       'DB_PASSWORD=hidden11', 'Bearer hidden12', 'https://admin:hidden13@host/',
-      'export AWS_SECRET_ACCESS_KEY=hidden14', key.apiKey, 'a'.repeat(64),
+      'export AWS_SECRET_ACCESS_KEY=hidden14', key.apiKey, 'report_token=' + 'a'.repeat(64),
       'X-Api-Key hidden16', 'Cookie sid=hidden17', '--access-token hidden18', 'api key: hidden19',
       'JWT_SIGNING_KEY=hidden20', 'DB_PASS=hidden21', 'GITHUB_TOKEN_FILE=hidden22',
       'SESSION_COOKIE=hidden23', 'PROXY_AUTHORIZATION=hidden24', 'x-auth-token: hidden25',
@@ -173,8 +174,12 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
     const page = await (await get(runs + '&beforeRun=b')).json() as {
       items: { error: string; events: { body: string }[] }[];
     };
+    const { rozService } = await import('../roz.service.js');
+    const full = rozService.detail(1, 'mine');
+    assert.doesNotMatch(JSON.stringify([full.task.summary, full.task.question, full.runs]), /hidden/);
+    assert.equal(rozService.taskList(1, 'hidden', 'all', 0, 10).total, 0);
     const serialized = JSON.stringify([show, page]);
-    assert.doesNotMatch(serialized, /hidden|with spaces|private|a{64}/);
+    assert.doesNotMatch(serialized, /hidden|with spaces|private (?:input|artifact|other|requirement)|a{64}/);
     assert.ok(!serialized.includes(key.apiKey));
     for (const value of [show.summary, show.question, page.items[0].error, page.items[0].events[0].body]) {
       assert.match(value, /HTTP 503: https:\/\/host/);
@@ -230,7 +235,9 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
       'CLI/MCP (list / show / runs)', 'cloudcli roz task list/show/runs', '容量/成本分析', '前端/后端联调',
       '评审 1/2', '2026/12/26 周报', 'v1/v2 兼容', '修复 token 过期刷新', '排查 API_KEY 鉴权失败',
       '支持 Bearer 鉴权', 'token refresh policy', 'API_KEY rotation guide', 'session-control-submission-dispatcher',
-      '75c4f345-a071-4d64-880b-34f35cffd15c', 'check_status',
+      '75c4f345-a071-4d64-880b-34f35cffd15c', 'check_status', '排查 /api/health 延迟', 'Basic auth 兼容性',
+      'https://work.test/123?view=full&event_key=ok', 'C:\\private\\dir', '\\\\server\\private', './private',
+      'commit ' + 'a'.repeat(40), 'a'.repeat(64), 'path="/private dir"', '/Users/private/path',
     ]) {
       taskTitle.run(title);
       artifactTitle.run(title);
@@ -238,20 +245,34 @@ test('Roz API keys read scoped task diagnostics without database writes', async 
       assert.equal(await artifact(), title);
     }
   });
-  await t.test('paths and credential values cannot be returned or probed by search', async () => {
-    for (const title of [
-      '/private/a', 'copy /Users/private/dir', '查看：/var/private', 'path="/private dir"', 'copy ~/private',
-      './private', '../private', 'C:\\private\\dir', '\\\\server\\private', 'file:///private', 'https://private',
-      'Bearer private', 'Authorization Basic private', 'API_KEY private', 'token: private', 'password：private',
-      '--token private', '--secret private', '--api-key private', '--password private', 'private\x1b[32m',
-      key.apiKey, 'sk-private', 'ghp_private', 'AKIA0123456789ABCDEF', 'secret ' + 'a'.repeat(64),
+  await t.test('search and task/artifact labels expose only the safe parts of mixed titles', async () => {
+    const { rozService } = await import('../roz.service.js');
+    db.exec("UPDATE roz_tasks SET cwd='/repo', summary='' WHERE id='mine'; UPDATE roz_interactions SET prompt='Ready?' WHERE id='q'");
+    for (const [credential, needle] of [
+      ['Bearer private', 'private'], ['Authorization Basic private', 'private'], ['API_KEY private', 'private'],
+      ['Authorization: Bot private', 'private'], ['Authorization: Custom-v2 private', 'private'],
+      ['token: private', 'private'], ['password：private', 'private'], ['--token private', 'private'],
+      ['--secret private', 'private'], ['--api-key private', 'private'], ['--password private', 'private'],
+      [key.apiKey, key.apiKey.slice(-12)], ['sk-private', 'private'], ['ghp_private', 'private'],
+      ['AKIA0123456789ABCDEF', '0123456789'], ['secret ' + 'b'.repeat(64), 'b'.repeat(16)],
+      ['-----BEGIN RSA PRIVATE KEY-----\nprivate\n-----END RSA PRIVATE KEY-----', 'private'],
+      ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMiJ9.private', 'private'],
+      ['Authorization: Basic dXNlcjpwYXNz', 'dXNlcjpw'], ['Cookie: sid=private; id=more-private', 'private'],
+      ['https://site.test/?access_token=private&view=1', 'private'], ['?X-Amz-Signature=private&view=1', 'private'],
+      ['Bearer pri\x1b[32mvate', 'private'], ['https://user:private@site.test/', 'private'],
     ]) {
+      const title = 'Trace42 ' + credential + ' /api/health';
       taskTitle.run(title);
       artifactTitle.run(title);
-      assert.equal((await list('/tasks')).items[0].title, '[REDACTED]');
-      assert.equal(await artifact(), '[REDACTED]');
-      const needle = title.includes('private') ? 'private' : title.slice(-8);
+      const visible = (await list('/tasks?search=Trace42')).items[0]?.title;
+      assert.match(visible, /^Trace42 .*\[REDACTED\].* \/api\/health$/);
+      assert.ok(!visible.includes(needle));
+      assert.equal(await artifact(), visible);
       assert.deepEqual((await list('/tasks?search=' + encodeURIComponent(needle))).items, []);
+      assert.equal(rozService.list(1, { query: 'Trace42' })[0].title, visible);
+      assert.equal(rozService.list(1, { query: needle }).length, 0);
+      assert.equal(rozService.taskList(1, 'Trace42', 'all', 0, 10).items[0].title, visible);
+      assert.equal(rozService.taskList(1, needle, 'all', 0, 10).total, 0);
     }
   });
   apiKeysDb.toggleApiKey(1, Number(key.id), false);

@@ -1,7 +1,7 @@
 import { rozDb } from '@/modules/database/index.js';
 import { createNotificationEvent, notifyUserIfEnabled } from '@/modules/notifications/index.js';
 import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
-import type { RozArtifact, RozRun, RozTaskEvent, RozArchivedMainPage } from '@/shared/index.js';
+import { redactSessionText, type RozArtifact, type RozRun, type RozTaskEvent, type RozArchivedMainPage } from '@/shared/index.js';
 
 import { rozDeliveryReplyPrefix, parseRozNextSteps, parseRozChoices, rozChoiceSuffix, rozReplyBody, rozTurnKey, type RozMessageReply, type RozNativeTurn } from '../../../shared/roz.js';
 
@@ -18,15 +18,16 @@ const notices = {
 } as const;
 
 function notificationSummary(body: string) {
-  const plain = body
+  const plain = redactSessionText(body)
     .replace(/^`{3}[^\n]*/gm, ' ')
     .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm, '')
     .replace(/^[ \t]*>+[ \t]*/gm, '')
     .replace(/!?\[([^[\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/[*`]|~~|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, '')
     .replace(/\s+/g, ' ').trim();
-  const chars = Array.from(plain);
-  return chars.length > 180 ? chars.slice(0, 179).join('').trimEnd() + '…' : plain;
+  // Markdown removal can expose a previously decorated credential name.
+  const chars = Array.from(redactSessionText(plain));
+  return chars.length > 180 ? chars.slice(0, 179).join('').trimEnd() + '…' : chars.join('');
 }
 
 /** Shared by public progress and roz-results' internal review handoffs. Returns the task-local timeline entry. */
@@ -65,7 +66,7 @@ export function recordTaskEvent(
           ...policy, provider, code: 'roz.' + rozEventKind, requiresUserAction: kind === 'question',
           dedupeKey: `roz:${taskId}:${rozEventKind}:${eventId}`,
           meta: {
-            sessionName: title, message: summary ? prefix + ': ' + summary : prefix,
+            sessionName: redactSessionText(title), message: summary ? prefix + ': ' + summary : prefix,
             taskId, eventId, rozEventKind, urlPath: '/roz' + (threadId ? '?thread='+threadId : '') + '#roz-event-' + eventId,
           },
         }),
@@ -141,7 +142,7 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     const list = artifactsByEntry.get(artifact.timelineEntryId) ?? [];
     list.push({
       id: artifact.id,
-      title: artifact.title,
+      title: redactSessionText(artifact.title),
       version: artifact.version,
       path: !workspaceMoving && artifact.baseDirectory
         ? rozArtifactPath(artifact.baseDirectory, artifact.task, artifact.version)
@@ -162,9 +163,12 @@ export function taskEvents(owner: number, after: number, threadId: string | null
     const form = !archived && row.kind === 'question' && questionForm(formJson, row.run, revision, sourceRevision, gated);
     return {
       ...row,
+      title: redactSessionText(row.title),
+      body: redactSessionText(row.body),
+      question: row.question && redactSessionText(row.question),
       ...(form && { form }),
       ...(row.kind === 'question' && interactionStatus && {
-        interaction: { status: interactionStatus, ...(body && { body }) },
+        interaction: { status: interactionStatus, ...(body && { body: redactSessionText(body) }) },
       }),
       ...(nextSteps?.length && { nextSteps }),
       ...((interactionStatus === 'answered' || interactionStatus === 'approved') && { answered: true }),

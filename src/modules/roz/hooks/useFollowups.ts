@@ -6,6 +6,7 @@ import { useOptionalWebSocket } from '@/shared/context/WebSocketContext';
 import type { ChatHostExtension } from '@/shared/types';
 import { useRealtimePolling } from '@/shared/hooks/useRealtimePolling';
 import { stripRozReplyPrefix, createClientToken } from '@/shared/utils';
+import { redactCredentials } from '@shared/credentials';
 import {
   FOLLOWUP_DAY,
   FOLLOWUP_LIMITS as limits,
@@ -36,11 +37,12 @@ const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ')
 
 /** Prefer the last complete question, otherwise retain the actual last statement. */
 export function extractFollowup(body: string, title?: string) {
-  const raw = body
+  // Splitting first can separate a private key or signed query from its marker.
+  const raw = redactCredentials(body)
     .replace(/\[([^\[\]]{1,256})\]\([^)]+\)/g, '$1')
-    .replace(/[*#`]/g, '')
+    .replace(/[*`]|^#+\s*/gm, '')
     .trim();
-  const sentences = raw.match(/[^。！？!?\n]+?(?:[。！？!?]|\.(?=\s|$)|(?=\n|$))/gu);
+  const sentences = raw.match(/[^。！？!\n]+?(?:[。！？!]|\?(?![\w%.-]+=)|\.(?=\s|$)|(?=\n|$))/gu);
   const parts = sentences?.map((s) => s.trim()).filter(Boolean) ?? [];
   const point = parts.filter((s) => /[?？]$/.test(s)).at(-1) || parts.at(-1) || raw;
   const topic = (title || parts[0] || raw).replace(/\s+/g, ' ');

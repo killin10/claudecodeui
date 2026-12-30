@@ -13,8 +13,41 @@ import {
   sessionsDb,
 } from '@/modules/database/index.js';
 import { searchConversations } from '@/modules/providers/index.js';
+import { redactSessionText } from '@/shared/index.js';
 
 import { rozSessionReader } from '../roz-session-reader.service.js';
+
+test('redaction preserves adjacent fields and is stable across repeated previews', () => {
+  for (const clean of ['Bearer 鉴权', 'Bearer token refresh', 'Basic auth', 'Bearer /api/health', 'API_KEY rotation guide',
+    'https://host/path?event_key=test&tab=2', 'C:\\work\\repo', 'commit ' + '0'.repeat(64)]) {
+    assert.equal(redactSessionText(clean), clean);
+  }
+  for (const input of [
+    "Cookie: sid='hidden value'; id=hidden", 'cookie =id=hidden; sid=hidden', 'Authorization: Basic "hidden"',
+    'Cookie: sid=; other=hidden', 'SET_COOKIE=a=hidden; id=hidden', 'cookie=hidden; sid=hidden',
+    'https://work.test/?next=https://host.test/?key=hidden&view=1', 'https://user:a@hidden@host.test/',
+    JSON.stringify({ message: '{"token":"hidden","cookie":"sid=hidden"}' }), 'API Key hidden123456',
+    'Authorization: ApiKey hidden', 'Authorization: Digest username="hidden", response="hidden"',
+    'Bearer token=hidden', 'Bearer "hidden"', 'API_KEY hidden', 'API_KEY "hidden"', 'Bearer -hidden',
+    'Basic "dXNlcjpoaWRkZW4="', 'https://work.test/?key=hidden&view=1', 'Authorization: Bearer hidden', 'password：hidden', 'password：隐藏密码',
+    'password=`hidden value`', 'DB_PASSWORD="hidden value"', 'password=hidden&hidden',
+    'https://user:hidden@host/?%74oken=hidden&X-Amz-Signature=hidden&view=1',
+    'https://host/?sig=hidden&key=hidden&access_token=hidden&view=1',
+    '-----BEGIN OPENSSH PRIVATE KEY-----\nhidden\n-----END OPENSSH PRIVATE KEY-----',
+  ]) {
+    const masked = redactSessionText(input + ' /api/health');
+    assert.doesNotMatch(masked, /hidden|隐藏密码|value|dXNlcj/);
+    assert.match(masked, /\[REDACTED\].* \/api\/health$/);
+    if (input.includes('view=1')) assert.ok(masked.includes('&view=1'));
+    assert.equal(redactSessionText(masked), masked);
+  }
+  const link = '[工单](https://host/?view=1&token=hidden) 后续';
+  assert.equal(redactSessionText(link), '[工单](https://host/?view=1&token=[REDACTED]) 后续');
+  assert.equal(redactSessionText('Authorization: Bot hidden /api/health'), '[REDACTED] /api/health');
+  assert.equal(redactSessionText('Authorization: hidden /api/health'), 'Authorization: [REDACTED] /api/health');
+  assert.equal(redactSessionText('{"Authorization":"Bearer hidden","ok":"yes"}'),
+    '{"Authorization":"[REDACTED]","ok":"yes"}');
+});
 
 test('Roz inspection scopes searches, rejects unknown/private ids and redacts titles', async () => {
   closeConnection();

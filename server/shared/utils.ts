@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
+import { stripVTControlCharacters } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
@@ -36,6 +37,8 @@ import type {
   SubagentActivity,
   WorkspacePathValidationResult,
 } from '@/shared/types.js';
+
+import { redactCredentials } from '../../shared/credentials.js';
 
 //----------------- ENVIRONMENT UTILITIES ------------
 /**
@@ -148,10 +151,9 @@ export function isAssistantReply(message: NormalizedMessage): boolean {
 //----------------- SECRET COMPARISON UTILITIES ------------
 /** Strip common credentials from untrusted transcript text before clipping or indexing it. Roz uses this for history, search windows and model drafts; never use the result for authentication. */
 export function redactSessionText(text: string): string {
-  return text
-    .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi, '[REDACTED]')
-    .replace(/\bBearer\s+[^\s"'<>]+|\b(?:sk-|ghp_)[\w.-]+|\bAKIA[A-Z\d]{16}/gi, '[REDACTED]')
-    .replace(/([?&](?:token|key)=)[^&#\s"']+/gi, '$1[REDACTED]');
+  const plain = stripVTControlCharacters(text)
+    .replace(/[\p{Cc}\p{Cf}]/gu, char => '\n\r\t'.includes(char) ? char : '');
+  return redactCredentials(plain);
 }
 
 /**

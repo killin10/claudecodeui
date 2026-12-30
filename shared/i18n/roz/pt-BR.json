@@ -409,7 +409,7 @@
   "followupRefining": "Refinando…",
   "followupOverwrite": "Este item foi alterado. Substituir o texto mais recente pelas suas edições?",
   "followupConflict": "Alterado ou indisponível. Verifique a origem e tente de novo.",
-  "followupInvalid": "Texto curto sem credenciais, caminhos ou URLs.",
+  "followupInvalid": "Texto curto sem credenciais.",
   "followupTitle": "Título",
   "followupPoint": "Ponto em aberto",
   "deleteConfirm": "Excluir “{{title}}”? As execuções futuras serão interrompidas e o registro da tarefa será removido. Os arquivos e resultados serão mantidos. Os trechos em Follow-ups serão mantidos.",

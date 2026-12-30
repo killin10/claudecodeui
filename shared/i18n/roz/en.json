@@ -409,7 +409,7 @@
   "followupRefining": "Refining…",
   "followupOverwrite": "This item has changed. Replace the latest text with your edits?",
   "followupConflict": "Updated or unavailable. Check the source and try again.",
-  "followupInvalid": "Use short text without credentials, paths or URLs.",
+  "followupInvalid": "Use short text without credentials.",
   "followupTitle": "Title",
   "followupPoint": "Discussion point",
   "deleteConfirm": "Delete “{{title}}”? This stops future work and removes the task record. Delivered files and artifacts are kept. Independent Follow-ups excerpts will remain.",

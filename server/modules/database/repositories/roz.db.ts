@@ -753,30 +753,10 @@ function renameLegacyRozStorage(db: Database) {
   }
 }
 
-// Label search and display must agree. Drop the entire label on a match:
-// a quoted path, for example, may contain spaces and continue beyond the first word.
-function readTitle(title: string) {
-  const hidden = '[REDACTED]';
-  // A slash inside a word, date or fraction is not itself a host path.
-  if (/[\\\p{Cc}\p{Cf}]|\w+:\/\/|[a-z]:\/|(?:^|[^\p{L}\p{N}_-])(?:~|\.\.?)?\/\S/iu.test(title)
-    || /\/(?:Users|home|private|tmp|var|etc|opt|usr|root|Volumes)\//.test(title)) return hidden;
-
-  const assignment = /(?:token|password|passwd|secret|key|authorization|credential|cookie|bearer|capability)s?["']?\s*[:=：]/i;
-  const option = /--(?:token|password|api[_-]?key|secret|credential|cookie|capability)\s+\S/i;
-  const header = /\b(?:basic|bearer)\s+["']?[a-z0-9._~+/-]|^API_KEY\s+[\w.+-]+$/i;
-  const opaque = /\bck_[\w-]+|\b[a-f0-9]{64}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+/i;
-  if (assignment.test(title) || option.test(title) || header.test(title) || opaque.test(title)) return hidden;
-
-  // Transcript redaction treats any word after Bearer as a token, even prose
-  // such as "支持 Bearer 鉴权". Only an ASCII token can follow that scheme.
-  const probe = title.replace(/\bbearer(?=\s+\P{ASCII})/giu, '');
-  return redactSessionText(probe) === probe ? title : hidden;
-}
-
 /** Initialize Roz schema and apply idempotent upgrades for pre-existing databases. */
 export function initializeRoz(db: Database) {
   // Filter and return the same sanitized label so a title search cannot probe hidden text.
-  db.function('roz_read_title', { deterministic: true }, readTitle);
+  db.function('roz_read_text', { deterministic: true }, redactSessionText);
   // SQLite lower() only handles ASCII. Match each field literally, including %, _ and quotes.
   db.function('roz_contains', { deterministic: true, varargs: true }, (needle: string, ...fields: string[]) =>
     Number(fields.some(field => field?.toLowerCase().includes(needle))));
