@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useMainPresence } from '@/modules/roz/context/RozPresenceContext';
+import { SAFARI_IME_RACE_WINDOW_MS } from '@/shared/constants';
 import { copyTextToClipboard, createClientToken } from '@/shared/utils';
 
 type Note = {
@@ -192,16 +193,23 @@ function Editor({ note, existing, save, cancel }: { note: Note; existing: boolea
   const [body, setBody] = useState(note.body);
   // Removing the quote affects the saved note only after explicit confirmation.
   const [source, setSource] = useState(note.source);
+  // Safari can dispatch compositionend just before the Enter that picked a candidate.
+  const lastCompositionEnd = useRef(-Infinity);
   const submit = () => { if (body.trim()) save({ ...note, source, body: body.trim() }); };
   return <div className="roz-note not-prose !border-primary !bg-card ring-2 ring-primary/10">
     {'quote' in source && source.quote && <div className="roz-quote flex gap-2"><span className="flex-1">{source.quote}</span>
       <button type="button" aria-label={t('clearQuote')} onClick={() => setSource({ ...source, quote: undefined })}><X size={14} /></button></div>}
     <textarea autoFocus data-roz-editor rows={2} className="w-full resize-y bg-transparent py-1 outline-none" aria-label={t('noteBody')}
-      placeholder={t('noteSuggestion')} value={body} onChange={e => setBody(e.target.value)} onKeyDown={e => {
+      placeholder={t('noteSuggestion')} value={body} onChange={e => setBody(e.target.value)}
+      onCompositionEnd={() => { lastCompositionEnd.current = performance.now(); }}
+      onKeyDown={e => {
         e.stopPropagation();
-        if (e.nativeEvent.isComposing) return;
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if (e.key === 'Escape') cancel();
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+        if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (performance.now() - lastCompositionEnd.current < SAFARI_IME_RACE_WINDOW_MS) return;
+        e.preventDefault();
+        submit();
       }} />
     <div className="flex justify-end gap-3 text-xs">
       <button type="button" onClick={cancel}>{t('common:buttons.cancel')}</button>

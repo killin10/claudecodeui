@@ -261,6 +261,45 @@ it('retains the preview on a failed fill and clears saved notes only after retry
   expect(view.getByText('已暂存 0 条批注')).toBeTruthy();
 });
 
+it('leaves modified Enter and IME confirmation to the editor until plain Enter saves the note', async () => {
+  const view = card();
+  fireEvent.click(view.getByTitle('Design'));
+  fireEvent.click((await view.findAllByLabelText('添加批注'))[1]);
+  const editor = view.getByLabelText('批注内容');
+  fireEvent.change(editor, { target: { value: '第一行' } });
+  // jsdom does not insert a newline. An uncancelled keydown lets the browser do it.
+  for (const keys of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true },
+    { isComposing: true }, { keyCode: 229 }]) {
+    expect(fireEvent.keyDown(editor, { key: 'Enter', ...keys })).toBe(true);
+    expect(view.getByLabelText('批注内容')).toBe(editor);
+  }
+  fireEvent.change(editor, { target: { value: '第一行\n第二行' } });
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+  fireEvent.compositionEnd(editor);
+  expect(fireEvent.keyDown(editor, { key: 'Enter' })).toBe(true);
+  clock.mockReturnValue(200);
+  expect(fireEvent.keyDown(editor, { key: 'Enter' })).toBe(false);
+  expect(view.queryByLabelText('批注内容')).toBeNull();
+  expect(view.getByText('第一行 第二行').textContent).toBe('第一行\n第二行');
+  expect(reply).not.toHaveBeenCalled();
+});
+
+it('keeps blank notes open on Enter and cancels only the editor on Escape', async () => {
+  const view = card();
+  fireEvent.click(view.getByTitle('Design'));
+  fireEvent.click((await view.findAllByLabelText('添加批注'))[1]);
+  const editor = view.getByLabelText('批注内容');
+  for (const value of ['', '  \n ']) {
+    fireEvent.change(editor, { target: { value } });
+    expect(fireEvent.keyDown(editor, { key: 'Enter' })).toBe(false);
+    expect(view.getByLabelText('批注内容')).toBe(editor);
+  }
+  fireEvent.change(editor, { target: { value: '放弃这条批注' } });
+  fireEvent.keyDown(editor, { key: 'Escape' });
+  expect(view.queryByLabelText('批注内容')).toBeNull();
+  expect(view.getByText('已暂存 0 条批注')).toBeTruthy();
+});
+
 it('mixes versioned notes and old/new lines, restores only this task, and fills only on confirmation', async () => {
   vi.spyOn(api.roz, 'taskDiff').mockImplementation(async () => Response.json({ status: 'ok', repo: '/repo', branch: 'dev', files: [
     { path: 'src/a.ts', added: 1, removed: 1, patch: '@@ -9 +12 @@\n-old\n+new\n' },
@@ -269,8 +308,9 @@ it('mixes versioned notes and old/new lines, restores only this task, and fills 
   fireEvent.click(view.getByTitle('Design'));
   await view.findByText('内容');
   const save = (text: string) => {
-    fireEvent.change(view.getByLabelText('批注内容'), { target: { value: text } });
-    fireEvent.click(view.getByText('暂存批注'));
+    const editor = view.getByLabelText('批注内容');
+    fireEvent.change(editor, { target: { value: text } });
+    expect(fireEvent.keyDown(editor, { key: 'Enter' })).toBe(false);
   };
   fireEvent.click(view.getAllByLabelText('添加批注')[1]);
   save('clarify');
