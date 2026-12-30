@@ -160,6 +160,16 @@ for await (const line of createInterface({ input: process.stdin })) {
         size: 2048,
         ...(mode === 'usage-cost' ? { cost: { amount: 0.42, currency: 'USD' } } : {}),
       });
+      if (mode.startsWith('command-')) {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'shell', title: 'run_command', status: 'in_progress' });
+        if (mode === 'command-background') {
+          update({ sessionUpdate: 'tool_call_update', toolCallId: 'shell', status: 'completed',
+            rawOutput: 'Tool is running as a background task: task-1234' });
+        }
+        if (mode === 'command-end') finish('end_turn');
+        if (mode === 'command-error') finish('refusal');
+        break;
+      }
       if (mode.startsWith('warm-timing')) {
         chunk(' ');
         send({ method: 'session/update', params: { sessionId: 'child',

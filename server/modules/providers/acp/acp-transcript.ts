@@ -19,6 +19,18 @@ function toolPresentation(tool: ToolCallUpdate) {
   };
 }
 
+function isShell(tool: ToolCallUpdate) {
+  const command = /^(?:run_command|run_shell_command|run command|shell|bash)\b/i;
+  return tool.kind === 'execute' || command.test(tool.name ?? '') || command.test(tool.title ?? '');
+}
+
+function reportsBackgroundTask(update: ToolCallUpdate) {
+  const marker = /Tool is running as a background task/i;
+  return update.content?.some(part =>
+    part.type === 'content' && part.content.type === 'text' && marker.test(part.content.text))
+    || marker.test(typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput) ?? '');
+}
+
 function toolOutput(tool: ToolCallUpdate) {
   const text = tool.content
     ?.flatMap((part) => (part.type === 'content' && part.content.type === 'text' ? [part.content.text] : []))
@@ -32,6 +44,12 @@ function toolOutput(tool: ToolCallUpdate) {
 export class AcpTranscript {
   private readonly transcript: ManagedTranscript;
   private readonly tools = new Map<string, ToolCallUpdate>();
+  private currentTool?: { id: string; shell: boolean };
+  private waitTimer?: NodeJS.Timeout;
+  private waitText = '';
+
+  /** Only live ACP prompts supply this callback. Terminal history imports never arm timers. */
+  onStatus?: (text: string) => void;
 
   constructor(
     provider: LLMProvider,
@@ -65,6 +83,7 @@ export class AcpTranscript {
       case 'agent_message_chunk':
       case 'agent_thought_chunk':
         if (update.content.type === 'text') {
+          if (update.content.text.trim()) this.clearCommandWait();
           this.transcript.appendDelta(
             update.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thinking',
             update.content.text,
@@ -84,7 +103,23 @@ export class AcpTranscript {
 
   /** Persists any buffered streaming chunk without emitting post-cancel frames and clears pending timers. */
   close() {
+    this.onStatus = undefined;
+    this.clearCommandWait();
     this.transcript.close();
+  }
+
+  private clearCommandWait() {
+    if (!this.currentTool) return;
+    this.currentTool = undefined;
+    this.setCommandWait('');
+  }
+
+  private setCommandWait(text: string) {
+    clearTimeout(this.waitTimer);
+    this.waitTimer = undefined;
+    if (this.waitText === text) return;
+    this.waitText = text;
+    this.onStatus?.(text);
   }
 
   private tool(update: ToolCallUpdate) {
@@ -107,5 +142,27 @@ export class AcpTranscript {
       ...toolPresentation(merged),
       ...toolOutput(merged),
     });
+
+    if (!this.onStatus) return;
+    // Only the latest tool owns the label. Late updates must not displace newer text or tools.
+    if (!previous) {
+      this.clearCommandWait();
+      this.currentTool = { id: merged.toolCallId, shell: false };
+    }
+    if (this.currentTool?.id !== merged.toolCallId) return;
+    // Titles can change on completion, and the first update can omit the kind.
+    this.currentTool.shell ||= isShell(merged);
+    if (!this.currentTool.shell) return;
+
+    // agy can complete the tool card with a handoff while session/prompt is still blocked.
+    // Inspect the delta, not an old marker retained in the merged snapshot.
+    if (merged.status !== 'failed' && reportsBackgroundTask(update)) {
+      this.setCommandWait('等待后台命令完成，按停止将中止命令');
+    } else if (merged.status === 'completed' || merged.status === 'failed') {
+      this.clearCommandWait();
+    } else if (merged.status === 'in_progress' && !this.waitTimer && !this.waitText) {
+      this.waitTimer = setTimeout(() => this.setCommandWait('等待命令完成，按停止将中止命令'), 10_000);
+      this.waitTimer.unref();
+    }
   }
 }

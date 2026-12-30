@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { test } from 'vitest';
 
 import { useChatRealtimeHandlers } from '@/modules/chat/hooks/useChatRealtimeHandlers';
-import type { ServerEvent, ProjectSession } from '@/shared/types';
+import { useSessionProtection } from '@/shared/hooks/useSessionProtection';
+import type { MarkSessionProcessing, ServerEvent, ProjectSession } from '@/shared/types';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 
 /**
@@ -15,7 +16,7 @@ import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
  * response was generating.
  */
 
-const renderHandlers = () => {
+const renderHandlers = (onSessionProcessing?: MarkSessionProcessing) => {
   let listener: ((event: ServerEvent) => void) | null = null;
   const budgets: Array<Record<string, unknown> | null> = [];
 
@@ -26,6 +27,7 @@ const renderHandlers = () => {
       return () => { listener = null; };
     },
     provider: 'claude',
+    onSessionProcessing,
     selectedSession: { id: 'viewed-session' } as ProjectSession,
     currentSessionId: 'viewed-session',
     setTokenBudget: (budget) => budgets.push(budget),
@@ -65,6 +67,25 @@ test('ignores token budgets from other running sessions', () => {
   dispatch(budgetEvent('some-other-session'));
 
   assert.equal(budgets.length, 0);
+});
+
+test('ACP command status and reset keep the same interruptible turn and survive budget updates', () => {
+  const { result } = renderHook(useSessionProtection);
+  const { dispatch } = renderHandlers(result.current.markSessionProcessing);
+  const sessionId = 'viewed-session';
+  const status = { kind: 'status', provider: 'antigravity', sessionId, canInterrupt: true };
+  const text = '等待后台命令完成，按停止将中止命令';
+  act(() => dispatch({ ...status, text }));
+  const activity = result.current.getSessionActivity(sessionId);
+  assert.equal(activity?.statusText, text);
+  assert.ok(activity.canInterrupt);
+  act(() => dispatch(budgetEvent(sessionId)));
+  assert.equal(result.current.getSessionActivity(sessionId), activity);
+  act(() => dispatch({ ...status, provider: 'claude', text: '' }));
+  assert.equal(result.current.getSessionActivity(sessionId), activity, 'other providers still ignore empty updates');
+  act(() => dispatch({ ...status, text: '' }));
+  assert.deepEqual(result.current.getSessionActivity(sessionId), { ...activity, statusText: null });
+  assert.ok(result.current.isSessionProcessing(sessionId));
 });
 
 test('sidebar mutation events do not enter the transcript or change its processing state', () => {

@@ -525,6 +525,11 @@ export class AcpRuntime implements IProviderRuntime {
   private bindHandlers(turn: ActiveTurn, sessionId: string, writer: ProviderRuntimeWriter, transcript: AcpTranscript,
     timing?: ProviderRuntimeContext['promptTiming']) {
     const { approvals } = turn;
+    transcript.onStatus = text => {
+      if (!turn.cancelled) {
+        writer.send(createNormalizedMessage({ provider: this.provider, sessionId, kind: 'status', text, canInterrupt: true }));
+      }
+    };
     turn.client.setHandlers({
       update: ({ sessionId: native, update }) => {
         if (turn.cancelled || native !== turn.nativeId) return;

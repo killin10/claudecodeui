@@ -742,6 +742,91 @@ test('load-only peers receive the native id; replay is not new output', { timeou
   assert.ok(!f.frames.some(row => row.content?.includes('old history')));
 });
 
+test('ACP reports a background handoff without completing the prompt or saving the status', async t => {
+  const f = fixture(t, 'command-background');
+  const done = f.run();
+  await waitFor(() => f.frames.some(row => row.toolId === 'shell' && row.status === 'completed'));
+  const status = f.frames.at(-1)!;
+  assert.equal(status.kind, 'status');
+  assert.equal(status.provider, 'antigravity');
+  assert.equal(status.sessionId, f.sessionId);
+  assert.equal(status.canInterrupt, true);
+  assert.match(status.text!, /等待后台命令完成.*停止.*中止/);
+  assert.ok(![...f.transcript.values()].some(row => row.kind === 'status'));
+  assert.ok(f.runtime.isBusy(f.sessionId));
+  await f.runtime.abort(f.sessionId);
+  await done;
+  assert.equal(f.frames.at(-1), status, 'abort must not send a reset or a second terminal frame');
+});
+
+test('ACP releases the command wait timer on prompt return, error and cancellation', async t => {
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const cleared = t.mock.method(globalThis, 'clearTimeout');
+  for (const mode of ['command-end', 'command-error', 'command-abort']) {
+    const f = fixture(t, mode);
+    timers.mock.resetCalls();
+    const done = f.run();
+    if (mode === 'command-abort') {
+      await waitFor(() => f.frames.some(row => row.toolId === 'shell'));
+      await f.runtime.abort(f.sessionId);
+    }
+    if (mode === 'command-error') await assert.rejects(done, /ACP turn stopped/);
+    else await done;
+    const waits = timers.mock.calls.filter(call => call.arguments[1] === 10_000);
+    assert.equal(waits.length, 1, mode);
+    assert.ok(cleared.mock.calls.some(call => call.arguments[0] === waits[0].result), mode);
+    assert.equal(f.frames.filter(row => row.kind === 'complete').length, mode === 'command-abort' ? 0 : 1);
+  }
+});
+
+test('AcpTranscript times the same executing tool once, not pending time or unrelated progress', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const transcript = new AcpTranscript('antigravity', 'session', () => {}, () => {});
+  const statuses: string[] = [];
+  transcript.onStatus = text => statuses.push(text);
+  const update = { sessionUpdate: 'tool_call_update', toolCallId: 'shell' } as const;
+  transcript.update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'Read', kind: 'read', status: 'in_progress' });
+  t.mock.timers.tick(10_000);
+  transcript.update({ sessionUpdate: 'tool_call', toolCallId: 'shell', title: 'sleep', kind: 'execute', status: 'pending' });
+  t.mock.timers.tick(10_000);
+  transcript.flush(); // The runtime flushes buffered text before a permission request.
+  transcript.update({ ...update, status: 'in_progress' });
+  t.mock.timers.tick(9_999);
+  transcript.update({ ...update, status: 'in_progress' });
+  assert.deepEqual(statuses, []);
+  t.mock.timers.tick(1);
+  assert.match(statuses[0], /等待命令完成.*停止.*中止/);
+  transcript.update({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+  transcript.update({ ...update, status: 'in_progress' });
+  t.mock.timers.tick(10_000);
+  assert.equal(statuses.length, 1);
+  transcript.update({ ...update, status: 'failed' });
+  assert.equal(statuses[1], '');
+  transcript.close();
+});
+
+test('AcpTranscript clears command hints on fresh activity and ignores late updates from older calls', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const statuses: string[] = [];
+  const transcript = new AcpTranscript('antigravity', 'session', () => {}, () => {});
+  transcript.onStatus = text => statuses.push(text);
+  const start = { sessionUpdate: 'tool_call', name: 'run_command', title: 'sleep', status: 'in_progress' } as const;
+  transcript.update({ ...start, toolCallId: 'first' });
+  transcript.update({ sessionUpdate: 'tool_call_update', toolCallId: 'first', status: 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: 'Tool is running as a background task' } }] });
+  assert.match(statuses[0], /等待后台命令完成/);
+  transcript.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Next' } });
+  assert.equal(statuses[1], '');
+  transcript.update({ ...start, toolCallId: 'second' });
+  transcript.update({ sessionUpdate: 'tool_call', toolCallId: 'next', title: 'Read', kind: 'read', status: 'in_progress' });
+  transcript.update({ sessionUpdate: 'tool_call_update', toolCallId: 'second', status: 'in_progress' });
+  transcript.update({ sessionUpdate: 'tool_call', toolCallId: 'third', title: 'run_command', status: 'in_progress' });
+  transcript.update({ sessionUpdate: 'tool_call_update', toolCallId: 'third', title: 'Done', status: 'completed' });
+  t.mock.timers.tick(20_000);
+  assert.equal(statuses.length, 2);
+  transcript.close();
+});
+
 test('AcpTranscript coalesces rapid streaming chunks and persists synchronously before emitting on flush and boundaries', async () => {
   const saved: NormalizedMessage[] = [];
   const sent: NormalizedMessage[] = [];

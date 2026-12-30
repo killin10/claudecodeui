@@ -482,9 +482,10 @@ export function useChatRealtimeHandlers({
             if (sid === activeViewSessionId) {
               setTokenBudget(msg.tokenBudget as Record<string, unknown>);
             }
-          } else if (msg.text && sid) {
+          } else if (sid && typeof msg.text === 'string' && (msg.text || msg.provider === 'antigravity')) {
+            // ACP clears its command hint with an empty label, without ending the turn.
             onSessionProcessing?.(sid, {
-              statusText: msg.text as string,
+              statusText: msg.text || null,
               canInterrupt: msg.canInterrupt !== false,
             });
           }

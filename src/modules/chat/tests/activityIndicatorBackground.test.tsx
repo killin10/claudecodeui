@@ -76,11 +76,12 @@ test('an agent and a command are named by what they were asked to do; several ta
 test('a response in flight still shows the Stop button and the primary dot', () => {
   const { container } = render(
     <ActivityIndicator
-      activity={{ statusText: 'Thinking', canInterrupt: true, startedAt: Date.now() }}
+      activity={{ statusText: '等待后台命令完成，按停止将中止命令', canInterrupt: true, startedAt: Date.now() }}
       onAbort={() => {}}
     />,
   );
 
+  assert.match(container.textContent ?? '', /等待后台命令完成，按停止将中止命令…/);
   assert.ok(screen.getByRole('button', { name: 'Stop' }));
   assert.ok(container.querySelector('.bg-primary'));
   assert.equal(container.querySelector('.bg-purple-500'), null);
