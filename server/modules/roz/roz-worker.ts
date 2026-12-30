@@ -16,6 +16,7 @@ import { rozProviders, type RozRun } from '@/shared/index.js';
 import { recoverWorktrees, sweepWorktrees } from './roz-cleanup.js';
 import { blockWorktree, memorySource, prepareWorktree, requireReadyWorktree } from './roz-worktree.js';
 import { effectiveCwd } from './roz-paths.js';
+import { readTaskHead } from './roz-task-diff.js';
 import { readReviewGit } from './review-git.js';
 import { rozDigestWorker } from './roz-digest-worker.js';
 import { drainTaskDeletions, processTaskDeletions } from './roz-deletion.js';
@@ -246,6 +247,7 @@ async function submit(run: RozRun) {
       return;
     }
   }
+  const gitBaseSha = task && run.role !== 'reviewer' && !task.gitBaseSha ? await readTaskHead(task) : undefined;
   if (!running) return;
   rozDb.setRunSession(run.id, run.session);
   // Claim notification can arrive before native session allocation. Enable the
@@ -272,6 +274,7 @@ async function submit(run: RozRun) {
     const threadId = run.task ? rozDb.taskOrigin(run.owner,run.task) : rozDb.bindingThread(run.owner,run.rozSessionId);
     if (threadId) rozDb.checkSideSlot(run.owner,threadId,!!run.task,run.id);
     sessionsDb.setSessionPermissionMode(run.session, run.permissionMode);
+    if (gitBaseSha) rozDb.recordTaskCommit(run.owner, run.task, 'base', gitBaseSha);
     const ack = sessionControlService.enqueue(run.owner, run.session, run.input, {
       model: run.model || undefined,
       effort: run.effort,
@@ -331,6 +334,11 @@ async function processRun(run: RozRun) {
   }
   if (!stop && run.task && row.state === 'succeeded' && Date.now() - Date.parse(row.updatedAt) < REPORT_GRACE_MS
     && rozDb.needsExecutorReport(run.id)) return;
+  // A delivery pins its own endpoint. Do not drift if another task commits before this provider exits.
+  if (task && run.role !== 'reviewer' && (task.status !== 'completed' || !task.gitHeadSha)) {
+    const gitHeadSha = await readTaskHead(task);
+    if (gitHeadSha) rozDb.recordTaskCommit(run.owner, run.task, 'head', gitHeadSha);
+  }
   const snapshot = run.session && await providerTokenUsageService.getSessionTokenUsage(run.session).catch(() => null);
   // Recheck AFTER the async lookup: another turn may already own the session
   // snapshot. In that case leave the earlier run's observed token_budget alone.

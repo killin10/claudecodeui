@@ -121,7 +121,7 @@ export function ArtifactReader(props: ReaderProps) {
       <button type="button" className={action} aria-label={t('common:buttons.close')} onClick={close}><X size={19} /></button>
     </header>
     {artifact ? <Document {...props} key={artifact.id} artifact={artifact} close={close} />
-      : diff && <TaskDiffDrawer taskId={taskId} editing={editing} />}
+      : diff && <TaskDiffDrawer key={taskId} taskId={taskId} editing={editing} />}
   </>}</ReviewNotes>;
   return <div data-quote-ignore="true" className="min-w-0 space-y-1.5 text-sm">
     {!diffOnly && artifacts.map(({ id: key, title, version, path }) => <div key={key} className="flex min-w-0 items-center rounded-lg border border-border/60 bg-background/70">

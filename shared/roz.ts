@@ -387,9 +387,12 @@ export type RozWorktree = {
   blockedRunId?: string;
   reason?: string;
 };
-/** Read-only task checkout. A missing managed tree never switches to the source repository. */
+/** Read-only task comparison. A removed Worktree can use retained objects, never the source working tree. */
 export type RozTaskDiff = {
-  status: 'ok' | 'worktree_cleaned' | 'not_git_repo' | 'unavailable';
+  status: 'ok' | 'worktree_cleaned' | 'not_git_repo' | 'unavailable' | 'no_parent';
+  /** Only workspace includes pending changes. All other modes pin both endpoints. */
+  mode?: 'workspace' | 'task' | 'cleaned_worktree' | 'last_commit';
+  head?: string;
   repo: string;
   worktree?: string;
   branch?: string;
@@ -443,6 +446,9 @@ export type RozThreadNotification =
 
 // ---------------------------
 export type RozTask = RozExecution & {
+  /** Best-effort executor boundaries, absent on legacy tasks and outside Git. */
+  gitBaseSha?: string | null;
+  gitHeadSha?: string | null;
   originThreadId?: string | null;
   originUrl?: string;
   /** A damaged non-NULL record stays isolated, even when its paths are unreadable. */

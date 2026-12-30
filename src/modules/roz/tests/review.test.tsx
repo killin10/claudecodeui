@@ -117,6 +117,49 @@ it('preserves an in-progress block editor when the other card entry is clicked',
   expect(view.getByDisplayValue('还没写完')).toBeTruthy();
 });
 
+it('labels fixed history and its cleaned worktree source without offering an unrelated commit', async () => {
+  vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', repo: '/main', worktree: '/gone',
+    mode: 'cleaned_worktree', base: 'abc123456', head: 'def567890', files: [] }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  await view.findByText('abc1234..def5678');
+  expect(view.getByText(/Worktree 已清理.*主仓/)).toBeTruthy();
+  expect(view.queryByText(/查看最近一次提交/)).toBeNull();
+});
+
+it('switches a clean checkout to the latest commit for line comments and back', async () => {
+  const request = vi.spyOn(api.roz, 'taskDiff').mockImplementation(async (_id, options) =>
+    Response.json(options?.scope === 'last_commit'
+      ? { status: 'ok', mode: 'last_commit', repo: '/repo', base: 'abc123456', head: 'def567890', files: [
+        { path: 'file', added: 1, removed: 0, patch: '@@ -0,0 +1 @@\n+line\n' },
+      ] } : { status: 'ok', mode: 'workspace', repo: '/repo', base: 'def567890', head: 'def567890', files: [] }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  await view.findByText('当前工作区已提交且干净（HEAD def5678）');
+  fireEvent.click(view.getByRole('button', { name: /查看最近一次提交.*HEAD~1\.\.HEAD/ }));
+  await view.findByText('abc1234..def5678');
+  fireEvent.click(view.getByLabelText('添加批注 · +1'));
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: 'review' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByText('返回工作区'));
+  await view.findByText(/当前工作区已提交且干净/);
+  expect(view.getByText('已暂存 1 条批注')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('can leave the latest commit view when the checkout only has its initial commit', async () => {
+  vi.spyOn(api.roz, 'taskDiff').mockImplementation(async (_id, options) => Response.json(options?.scope
+    ? { status: 'no_parent', mode: 'last_commit', repo: '/repo', head: 'abcdef123', files: [] }
+    : { status: 'ok', mode: 'workspace', repo: '/repo', base: 'abcdef123', head: 'abcdef123', files: [] }));
+  const view = card();
+  fireEvent.click(view.getByText('查看代码改动'));
+  fireEvent.click(await view.findByText(/查看最近一次提交/));
+  await view.findByText(/没有可供比较的父提交/);
+  expect(view.queryByText(/当前工作区已提交且干净/)).toBeNull();
+  fireEvent.click(view.getByText('返回工作区'));
+  await view.findByText(/当前工作区已提交且干净/);
+});
+
 it('shows a cleaned worktree without line controls', async () => {
   vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'worktree_cleaned', repo: '/main', worktree: '/gone', files: [] }));
   const view = card();

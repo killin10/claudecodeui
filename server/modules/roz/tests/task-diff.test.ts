@@ -67,9 +67,9 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
-  const get = (id: string, owner = '1') => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/roz/tasks/${id}/diff`, { headers: { owner } });
-  const read = async (id: string) => {
-    const res = await get(id);
+  const get = (id: string, owner = '1', query = '') => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/roz/tasks/${id}/diff${query}`, { headers: { owner } });
+  const read = async (id: string, query = '') => {
+    const res = await get(id, '1', query);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     return await res.json() as RozTaskDiff;
@@ -96,6 +96,38 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.ok(diff.files.some(file => file.path === 'file'));
     git(repo, 'reset', '-q', '--', 'a-large');
     rmSync(join(repo, 'a-large'));
+  });
+  const history = join(home, 'history');
+  mkdirSync(history);
+  git(history, 'init', '-q', '-b', 'main');
+  const commit = (cwd: string, name: string) => {
+    writeFileSync(join(cwd, name), name + '\n');
+    git(cwd, 'add', name);
+    git(cwd, 'commit', '-qm', name);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  const start = commit(history, 'initial');
+  insert.run('old', history, null);
+  const last = '?scope=last_commit';
+  await t.test('rejects refs, paths, repeated and unknown scopes, and scopes access to the owner', async () => {
+    assert.equal((await get('old', '2', last)).status, 404);
+    for (const query of ['?scope=HEAD~2', '?scope=', last + '&scope=last_commit', '?path=..', last + '&ref=main'])
+      assert.equal((await get('old', '1', query)).status, 400, query);
+  });
+  await t.test('a root commit has no parent to compare', async () => {
+    assert.equal((await read('old', last)).status, 'no_parent');
+  });
+  const end = commit(history, 'task-file');
+  await t.test('clean legacy checkout offers a separate first-parent comparison', async () => {
+    const clean = await read('old');
+    assert.equal(clean.mode, 'workspace');
+    assert.equal(clean.head, end);
+    assert.deepEqual(clean.files, []);
+    const diff = await read('old', last);
+    assert.equal(diff.mode, 'last_commit');
+    assert.equal(diff.base, start);
+    assert.equal(diff.head, end);
+    assert.deepEqual(diff.files.map(f => f.path), ['task-file']);
   });
   const changes = () => db.prepare('SELECT total_changes()').pluck().get();
   const initial = changes();
@@ -129,4 +161,115 @@ test('Web task diff is scoped, read-only and includes the complete task checkout
     assert.equal((await read('plain')).status, 'not_git_repo');
   });
   assert.equal(changes(), initial);
+
+  const record = db.prepare('UPDATE roz_tasks SET git_base_sha=?, git_head_sha=?, status=? WHERE id=?');
+  await t.test('a task with no commits excludes later commits but still shows pending files', async () => {
+    record.run(start, start, 'completed', 'old');
+    const clean = await read('old');
+    assert.equal(clean.mode, 'workspace');
+    assert.deepEqual(clean.files, []);
+    assert.equal(clean.base, end);
+    assert.equal(clean.head, end);
+    const pending = join(history, 'local-only');
+    writeFileSync(pending, 'pending\n');
+    try {
+      assert.deepEqual((await read('old')).files.map(f => f.path), ['local-only']);
+    } finally {
+      rmSync(pending);
+    }
+  });
+  await t.test('completed ranges exclude even staged and untracked work; live ranges include both', async () => {
+    writeFileSync(join(history, 'pending'), 'pending\n');
+    git(history, 'add', 'pending');
+    writeFileSync(join(history, 'new'), 'new\n');
+    record.run(start, null, 'running', 'old');
+    assert.deepEqual((await read('old')).files.map(f => f.path), ['pending', 'task-file', 'new']);
+    record.run(start, end, 'completed', 'old');
+    const fixed = await read('old');
+    assert.equal(fixed.mode, 'task');
+    assert.deepEqual(fixed.files.map(f => f.path), ['task-file']);
+    record.run(start, end, 'running', 'old');
+    const live = await read('old');
+    assert.equal(live.mode, 'workspace');
+    assert.equal(live.base, start);
+    assert.deepEqual(live.files.map(f => f.path), ['pending', 'task-file', 'new']);
+    record.run(end, end, 'completed', 'old');
+    assert.deepEqual((await read('old')).files.map(f => f.path), ['pending', 'new']);
+    commit(history, 'unrelated');
+    for (const status of ['running', 'completed']) {
+      record.run(start, end, status, 'old');
+      assert.deepEqual(await read('old'), fixed);
+    }
+  });
+  await t.test('removed checkout reads only verified objects, never source changes', async () => {
+    const tip = git(repo, 'rev-parse', 'task');
+    record.run(baseSha, tip, 'completed', task);
+    const diff = await read(task);
+    assert.equal(diff.mode, 'cleaned_worktree');
+    assert.equal(diff.base, baseSha);
+    assert.equal(diff.head, tip);
+    assert.deepEqual(diff.files.map(f => f.path), ['file']);
+    assert.match(diff.files[0].patch, /\+committed/);
+    db.prepare('UPDATE roz_tasks SET worktree=? WHERE id=?').run(JSON.stringify({ ...binding, state: 'removed' }), task);
+    assert.deepEqual(await read(task), diff);
+    for (const invalid of [baseSha, 'a'.repeat(40), 'HEAD', git(repo, 'rev-parse', 'HEAD:file')]) {
+      record.run(baseSha, invalid, 'completed', task);
+      assert.equal((await read(task)).status, 'worktree_cleaned');
+    }
+  });
+
+  const { rozService } = await import('../roz.service.js');
+  const { rozWorker } = await import('../roz-worker.js');
+  const { planTaskWorktree } = await import('../roz-paths.js');
+  const { handleRozMcpJsonRpc } = await import('../roz-mcp.js');
+  const { findActiveRozContext, sessionControlDb, rozDb } = await import('@/modules/database/index.js');
+  const { providerModelsService, providerTokenUsageService, sessionsService } = await import('@/modules/providers/index.js');
+  t.mock.method(providerModelsService, 'getProviderModels', async () => ({ DEFAULT: 'test', OPTIONS: [{ value: 'test', label: 'Test' }] }));
+  t.mock.method(sessionsService, 'listRunningSessions', async () => []);
+  t.mock.method(providerTokenUsageService, 'getSessionTokenUsage', async () => null);
+  rozService.settings(1);
+  for (const worktree of [false, true]) {
+    await t.test(`executor records HEAD before enqueue and on delivery (worktree=${worktree})`, async sub => {
+      const cwd = mkdtempSync(join(home, 'execution-'));
+      git(cwd, 'init', '-q', '-b', 'main');
+      const base = commit(cwd, 'first');
+      const args = { title: 'Diff', requirement: 'Work', criteria: 'Done', requiresApproval: false, cwd, worktree };
+      const { id } = rozService.create(1, { provider: 'pi', model: 'test', permissionMode: 'default', effort: '' },
+        args, null, await planTaskWorktree(args, cwd));
+      const current = () => rozService.task(1, id);
+      rozWorker.start();
+      sub.after(() => rozWorker.close());
+      const run = () => rozDb.listEligibleRuns().find(r => r.task === id);
+      await sub.waitFor(() => assert.ok(run()?.submission || ['failed', 'waiting'].includes(current().status)), { timeout: 8000 });
+      assert.ok(run()?.submission, JSON.stringify(rozService.detail(1, id).runs));
+      const active = run()!;
+      assert.equal(current().gitBaseSha, base);
+      const target = worktree ? join(home, 'roz-worktrees', id) : cwd;
+      sessionControlDb.transition(active.submission, ['queued'], 'running');
+      const { capability } = findActiveRozContext(target, active.session, active.submission)!;
+      const head = commit(target, 'change');
+      const response = await handleRozMcpJsonRpc(capability, { id: 1, method: 'tools/call', params: {
+        name: 'deliver_result', arguments: { eventKey: 'done', summary: 'Done' },
+      } });
+      assert.ok(!response.payload?.result?.isError, JSON.stringify(response.payload));
+      assert.equal(current().gitHeadSha, head);
+      assert.equal(current().gitBaseSha, base);
+      if (!worktree) commit(target, 'after-delivery');
+      sessionControlDb.transition(active.submission, ['running'], 'succeeded');
+      await sub.waitFor(() => assert.equal(run(), undefined), { timeout: 5000 });
+      assert.equal(current().gitHeadSha, head);
+      if (worktree) return;
+      assert.deepEqual((await read(id)).files.map(f => f.path), ['change']);
+
+      // A follow-up that exits without delivery still records its endpoint, not a new base.
+      rozService.reply(1, id, { revision: current().revision, body: 'Continue' });
+      await sub.waitFor(() => assert.ok(run()?.submission), { timeout: 8000 });
+      assert.equal(current().gitBaseSha, base);
+      const next = run()!;
+      sessionControlDb.transition(next.submission, ['queued'], 'running');
+      const latest = commit(target, 'follow-up');
+      sessionControlDb.transition(next.submission, ['running'], 'failed');
+      await sub.waitFor(() => assert.equal(current().gitHeadSha, latest), { timeout: 5000 });
+    });
+  }
 });

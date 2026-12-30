@@ -17,11 +17,11 @@ const MAX_PATCH = 256_000;
 const MAX_OUTPUT = 2_000_000;
 
 // Avoid optional index writes, external diffs, text conversions, lazy fetches and repository hooks.
-function reader(cwd: string) {
+function reader(cwd: string, timeout = 10_000) {
   const args = ['--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
     '-c', 'core.bigFileThreshold=16m', '-c', 'diff.autoRefreshIndex=false'];
   const options = { cwd, env: { ...managedGitEnvironment(), LC_ALL: 'C', GIT_ALLOW_PROTOCOL: '' },
-    timeout: 10_000, maxBuffer: MAX_OUTPUT };
+    timeout, maxBuffer: MAX_OUTPUT };
   async function git(...params: string[]) {
     const command = [...args, ...params];
     const result = process.platform === 'darwin'
@@ -76,45 +76,91 @@ async function untracked(repo: string, file: RozTaskDiff['files'][number], budge
   } finally { await handle.close(); }
 }
 
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Worker and MCP sample only HEAD, outside SQLite transactions. Missing Git must not fail a turn. */
+export async function readTaskHead(task: RozTask) {
+  const w = task.worktree;
+  if (task.deletion || (w && w.state !== 'ready')) return;
+  const cwd = w ? w.worktreePath : task.cwd;
+  if (!cwd || !path.isAbsolute(cwd)) return;
+  const sha = (await reader(cwd, 1000).git('rev-parse', '--verify', 'HEAD').catch(() => '')).trim();
+  return COMMIT_ID.test(sha) ? sha : undefined;
+}
+
 /** Roz Web router passes the authenticated owner's task, never a request path or revision. */
-export async function readTaskDiff(task: RozTask): Promise<RozTaskDiff> {
+export async function readTaskDiff(task: RozTask, scope?: 'last_commit'): Promise<RozTaskDiff> {
   if (task.deletion) throw new RozError('taskMissing', 404);
   const w = task.worktree;
   const result: RozTaskDiff = { status: 'unavailable', repo: task.cwd, files: [] };
   if (w?.state === 'invalid') return result;
-  const cwd = w ? w.worktreePath : task.cwd;
+  const cleaned = w && (w.state === 'removed' || !(await stat(w.worktreePath).catch(() => null))?.isDirectory());
+  const cwd = w ? cleaned ? w.repoRoot : w.worktreePath : task.cwd;
   if (w) {
-    Object.assign(result, { repo: w.repoRoot, worktree: cwd, branch: w.branch, baseline: w.baseline, base: w.baseSha });
-    if (w.state === 'removed' || !(await stat(cwd).catch(() => null))?.isDirectory()) return { ...result, status: 'worktree_cleaned' };
-    if (w.state !== 'ready') return result;
+    Object.assign(result, { repo: w.repoRoot, worktree: w.worktreePath, branch: w.branch, baseline: w.baseline, base: w.baseSha });
+    if (cleaned) {
+      result.status = 'worktree_cleaned';
+      if (scope || !task.gitHeadSha || task.gitHeadSha === w.baseSha) return result;
+    } else if (w.state !== 'ready') return result;
   } else if (!cwd || !path.isAbsolute(cwd)) return { ...result, status: 'not_git_repo' };
   try {
     if (w) checkWorktreePath(task.id, w);
     const root = await reader(cwd).git('rev-parse', '--show-toplevel').catch(() => '');
-    if (!root) return { ...result, status: w ? 'unavailable' : 'not_git_repo' };
+    if (!root) return w ? result : { ...result, status: 'not_git_repo' };
     const repo = await realpath(root.slice(0, -1));
     const { git, disableFilters } = reader(repo);
-    const branch = (await git('symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')).trim();
+    const branch = cleaned ? '' : (await git('symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')).trim();
     if (w) {
       const common = (await git('rev-parse', '--path-format=absolute', '--git-common-dir')).slice(0, -1);
-      if (repo !== await realpath(cwd) || await realpath(common) !== await realpath(w.commonDir) || branch !== w.branch) return result;
+      if (repo !== cwd || await realpath(common) !== w.commonDir || (!cleaned && branch !== w.branch)) return result;
     } else {
       result.repo = repo;
       result.branch = branch || 'HEAD';
     }
-    const head = (await git('rev-parse', '--verify', 'HEAD').catch(() => '')).trim();
-    if (w && !head) return result;
-    let base = head || (await git('hash-object', '-t', 'tree', '/dev/null')).trim();
-    if (w) {
-      const ref = w.baseline && (await git('show-ref', '--verify', '--hash', 'refs/heads/' + w.baseline).catch(() => '')).trim();
-      if (!ref) result.baseline = undefined;
-      base = (await git('merge-base', ref || w.baseSha!, head)).trim();
+
+    async function resolves(sha: string) {
+      return COMMIT_ID.test(sha) && (await git('rev-parse', '--verify', sha + '^{commit}').catch(() => '')).trim() === sha;
     }
-    result.base = base;
-    await disableFilters();
+    const head = cleaned ? '' : (await git('rev-parse', '--verify', 'HEAD').catch(() => '')).trim();
+    const base = w ? w.baseSha : task.gitBaseSha;
+    const tip = task.gitHeadSha;
+    if (cleaned) {
+      // Never inspect the source checkout's index or pending files, even on a missing object.
+      if (!base || !tip || !await resolves(base) || !await resolves(tip)) return result;
+      result.mode = 'cleaned_worktree';
+      result.head = tip;
+    } else if (scope === 'last_commit') {
+      if (!head) return result;
+      result.mode = 'last_commit';
+      result.head = head;
+      const parent = (await git('rev-parse', '--verify', head + '~1').catch(() => '')).trim();
+      if (!parent) return { ...result, base: undefined, status: 'no_parent' };
+      result.base = parent;
+    } else {
+      result.mode = 'workspace';
+      result.head = head || undefined;
+      if (w) {
+        if (!head) return result;
+        const ref = w.baseline && (await git('show-ref', '--verify', '--hash', 'refs/heads/' + w.baseline).catch(() => '')).trim();
+        if (!ref) result.baseline = undefined;
+        result.base = (await git('merge-base', ref || w.baseSha!, head)).trim();
+      } else if (base && tip !== base && await resolves(base) && (!tip || await resolves(tip))) {
+        result.base = base;
+        if (tip && (task.status === 'completed' || head !== tip)) {
+          result.mode = 'task';
+          result.head = tip;
+        }
+      } else {
+        // Equal endpoints have no task commits. Follow HEAD so later commits stay out of the workspace diff.
+        result.base = head || (await git('hash-object', '-t', 'tree', '/dev/null')).trim();
+      }
+    }
+
+    const workspace = result.mode === 'workspace';
+    if (workspace) await disableFilters();
     // One Git invocation keeps stats and patches in identical order, even for quoted or newline-containing paths.
     const output = await bounded(git('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
-      '--ignore-submodules=dirty', '--numstat', '-z', '--patch', base, '--'), result);
+      '--ignore-submodules=dirty', '--numstat', '-z', '--patch', result.base!, ...(workspace ? [] : [result.head!]), '--'), result);
     const boundary = output.indexOf('\0\0');
     const stats = output.slice(0, boundary < 0 ? output.lastIndexOf('\0') : boundary);
     const patches = boundary < 0 ? [] : output.slice(boundary + 2).split(/^(?=diff --git )/m);
@@ -136,7 +182,7 @@ export async function readTaskDiff(task: RozTask): Promise<RozTaskDiff> {
       limit({ path: name.join('\t'), binary, added: Number(added) || 0, removed: Number(removed) || 0,
         patch: binary ? '' : patch ?? '', truncated: !binary && !patch });
     }
-    const others = await bounded(git('ls-files', '--others', '--exclude-standard', '-z'), result);
+    const others = workspace ? await bounded(git('ls-files', '--others', '--exclude-standard', '-z'), result) : '';
     for (const name of others.split('\0').slice(0, -1)) {
       if (result.files.length === MAX_FILES) { result.truncated = true; break; }
       const file = { path: name, patch: '', added: 0, removed: 0, truncated: true };
@@ -145,5 +191,5 @@ export async function readTaskDiff(task: RozTask): Promise<RozTaskDiff> {
     }
     result.status = 'ok';
     return result;
-  } catch { return { ...result, files: [], status: 'unavailable' }; }
+  } catch { return { ...result, files: [] }; }
 }

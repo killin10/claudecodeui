@@ -40,6 +40,8 @@ function Patch({ file }: { file: RozTaskDiff['files'][number] }) {
 /** ArtifactReader loads only the selected task's checkout and releases pending requests on close. */
 export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: boolean }) {
   const { t } = useTranslation('roz');
+  // Only an explicit click should replace a task's checkout with the repository's latest commit.
+  const [lastCommit, setLastCommit] = useState(false);
   // Undefined is loading. A failed read never reuses another task's patch.
   const [diff, setDiff] = useState<RozTaskDiff | null>();
   // Only render one file at once, even when the task touches hundreds of paths.
@@ -47,12 +49,24 @@ export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: b
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void api.roz.taskDiff(taskId, { signal }).then(res => readApiJson<RozTaskDiff>(res))
+    void api.roz.taskDiff(taskId, { signal, scope: lastCommit ? 'last_commit' : undefined }).then(res => readApiJson<RozTaskDiff>(res))
       .then(data => { if (!signal.aborted) setDiff(data); }).catch(() => { if (!signal.aborted) setDiff(null); });
     return () => controller.abort();
-  }, [taskId]);
-  if (!diff) return <p role="status" className="flex-1 p-5">{t(diff === null ? 'diffUnavailable' : 'common:status.loading')}</p>;
-  const { files, repo, branch, worktree, base, baseline, status } = diff;
+  }, [taskId, lastCommit]);
+  const switchButton = <button type="button" disabled={editing} onClick={() => {
+    setDiff(undefined);
+    select(0);
+    setLastCommit(!lastCommit);
+  }} className="rounded-md border px-3 py-1.5 font-medium text-primary hover:bg-accent disabled:opacity-50">
+    {lastCommit ? t('diffBack') : t('diffShowLast')}
+  </button>;
+  if (!diff) return <div className="flex-1 space-y-3 p-5 text-xs">
+    <p role="status">{t(diff === null ? 'diffUnavailable' : 'common:status.loading')}</p>
+    {lastCommit && switchButton}
+  </div>;
+  const { files, repo, branch, worktree, base, baseline, head, mode, status } = diff;
+  const range = status === 'ok' && mode && mode !== 'workspace' && base && head;
+  const clean = mode === 'workspace' && head && base === head;
   const file = files[index];
   const totals = files.reduce((sum, row) => ({ added: sum.added + row.added, removed: sum.removed + row.removed }), { added: 0, removed: 0 });
   return <div className="min-h-0 flex-1 overflow-auto overscroll-contain text-xs leading-relaxed" dir="ltr">
@@ -61,14 +75,24 @@ export function TaskDiffDrawer({ taskId, editing }: { taskId: string; editing: b
         {branch && <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-1"><GitBranch size={14} />{branch}</span>}
       </h3>
       {worktree && <div>Worktree · <code>{worktree}</code></div>}
-      {base && <div>{t('worktreeBaseline')} · <code title={base}>{worktree ? `merge-base(${baseline || base.slice(0, 10)}, HEAD) · ` : 'HEAD · '}{base.slice(0, 10)}</code></div>}
+      {range ? <div className="flex flex-wrap items-center gap-2">
+        {mode === 'last_commit' ? 'HEAD~1..HEAD' : t('diffTaskRange')}
+        <code title={base + '..' + head}>{base.slice(0, 7)}..{head.slice(0, 7)}</code>
+      </div> : base && status === 'ok' && <div>{t('worktreeBaseline')} · <code title={base}>
+        {worktree ? `merge-base(${baseline || base.slice(0, 10)}, HEAD) · ` : base === head ? 'HEAD · ' : ''}{base.slice(0, 10)}
+      </code></div>}
+      {mode === 'cleaned_worktree' && status === 'ok' && <p>{t('diffRecovered')}</p>}
+      {lastCommit && switchButton}
       {status !== 'ok' && <p role="status" className="rounded-lg bg-amber-500/10 p-2 text-amber-800 dark:text-amber-300">
-        {t(status === 'worktree_cleaned' ? 'worktreeRemoved' : status === 'not_git_repo' ? 'notGit' : 'diffUnavailable')}
+        {t(status === 'no_parent' ? 'diffNoParent' : status === 'worktree_cleaned' ? 'worktreeRemoved' : status === 'not_git_repo' ? 'notGit' : 'diffUnavailable')}
       </p>}
     </div>
     <div className="mx-auto max-w-[70rem] space-y-3 p-3 sm:p-5">
       {diff.truncated && <p className="text-amber-800 dark:text-amber-300">{t('partialDiff')}</p>}
-      {status === 'ok' && !file && !diff.truncated && <p>{t('noDiff')}</p>}
+      {status === 'ok' && !file && !diff.truncated && (clean ? <>
+        <p role="status">{t('diffClean', { sha: head.slice(0, 7) })}</p>
+        {switchButton}
+      </> : <p>{t('noDiff')}</p>)}
       {file && <>
         <div className="overflow-hidden rounded-lg border">
           <div className="flex gap-3 bg-muted/50 px-3 py-2 font-medium">{t('changedFilesCount', { count: files.length })}<Stats {...totals} /></div>

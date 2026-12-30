@@ -200,7 +200,10 @@ export function rozRouter() {
   });
   router.get('/tasks/:id/diff', asyncHandler(async (req, res) => {
     const task = rozService.task(owner(req), String(req.params.id));
-    res.set('Cache-Control', 'no-store').json(await readTaskDiff(task));
+    const { scope } = req.query;
+    if (Object.keys(req.query).some(key => key !== 'scope') || (scope !== undefined && scope !== 'last_commit'))
+      throw new RozError('badRange', 400);
+    res.set('Cache-Control', 'no-store').json(await readTaskDiff(task, scope));
   }));
   router.get('/tasks/:id/worktree/cleanup', asyncHandler(async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await previewCleanup(owner(req), String(req.params.id)));

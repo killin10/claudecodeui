@@ -99,6 +99,7 @@ const taskProjection = (slim: boolean, display = false) => {
   return `t.id, t.owner, ${field('t.title')} AS title, t.origin_thread_id AS originThreadId,
   ${slim ? "'' AS requirement, '' AS criteria" : 't.requirement, t.criteria'}, t.approval, t.model,
   t.revision, t.status, ${field('t.summary')} AS summary, t.updated, t.deletion, t.cwd, t.worktree, t.provider, t.depends_on, t.review_policy,
+  t.git_base_sha AS gitBaseSha, t.git_head_sha AS gitHeadSha,
   t.permission_mode AS permissionMode, t.effort, t.created_by_run_id,
   EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron'
     AND tr.enabled=1 AND tr.sensor_state IS NOT NULL) AS sensorBound,
@@ -244,6 +245,15 @@ export const rozTasksDb = {
       .prepare(`SELECT ${ROZ_TASK_PROJECTION_SQL} FROM roz_tasks t WHERE t.id = ? AND t.owner = ? AND t.deletion <> 2`)
       .get(id, owner) as TaskRow | undefined;
     return row && decodeTask(row);
+  },
+
+  /** Worker and delivery transactions update Git metadata without advancing the task revision. */
+  recordTaskCommit(owner: number, id: string, boundary: 'base' | 'head', sha: string) {
+    // A late settlement must not move an endpoint already pinned by a concurrent delivery.
+    const sql = boundary === 'base'
+      ? 'UPDATE roz_tasks SET git_base_sha=? WHERE owner=? AND id=? AND deletion=0 AND git_base_sha IS NULL'
+      : "UPDATE roz_tasks SET git_head_sha=? WHERE owner=? AND id=? AND deletion=0 AND (status<>'completed' OR git_head_sha IS NULL)";
+    getConnection().prepare(sql).run(sha, owner, id);
   },
 
   /** Roz worker snapshots identities only; each operation reloads the task under its own fence. */
@@ -850,7 +860,7 @@ export const rozTasksDb = {
 
   updateTaskCwd(id: string, cwd: string, updated: number) {
     getConnection()
-      .prepare('UPDATE roz_tasks SET cwd=?,revision=revision+1,updated=? WHERE id=?')
+      .prepare('UPDATE roz_tasks SET cwd=?,git_base_sha=NULL,git_head_sha=NULL,revision=revision+1,updated=? WHERE id=?')
       .run(cwd, updated, id);
   },
 
@@ -926,7 +936,7 @@ export const rozTasksDb = {
        WHERE task_id = ? AND status = 'pending'`,
     ).run(id);
     db.prepare(
-      `UPDATE roz_tasks SET deletion=2,status='stopped',requirement='',criteria='',summary='',
+      `UPDATE roz_tasks SET deletion=2,status='stopped',git_base_sha=NULL,git_head_sha=NULL,requirement='',criteria='',summary='',
        revision=revision+1 WHERE owner=? AND id=? AND deletion=1`,
     ).run(owner, id);
   },

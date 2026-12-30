@@ -784,8 +784,8 @@ export const api = {
       get('/api/roz/task-list' + query(params), options),
     taskDetail: (taskId: string, options: ApiRequestOptions = {}, beforeRun?: string) =>
       get(`/api/roz/tasks/${encodeURIComponent(taskId)}` + query({ beforeRun }), options),
-    taskDiff: (taskId: string, options: ApiRequestOptions = {}) =>
-      get(`/api/roz/tasks/${encodeURIComponent(taskId)}/diff`, { ...options, cache: 'no-store' }),
+    taskDiff: (taskId: string, { scope, ...options }: ApiRequestOptions & { scope?: 'last_commit' } = {}) =>
+      get(`/api/roz/tasks/${encodeURIComponent(taskId)}/diff${query({ scope })}`, { ...options, cache: 'no-store' }),
     previewWorktreeCleanup: (taskId: string) =>
       get(`/api/roz/tasks/${encodeURIComponent(taskId)}/worktree/cleanup`, { cache: 'no-store' }),
     taskSession: (sessionId: string, options: ApiRequestOptions = {}) =>

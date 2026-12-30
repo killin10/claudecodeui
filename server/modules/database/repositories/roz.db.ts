@@ -808,7 +808,10 @@ export function initializeRoz(db: Database) {
         rozRunsDb.markLegacyMainTools(null, db);
       }
 
-      const addReview = !getColumnNames(db, 'roz_tasks').includes('review_policy');
+      const taskColumns = getColumnNames(db, 'roz_tasks');
+      if (!taskColumns.includes('git_base_sha')) db.exec('ALTER TABLE roz_tasks ADD COLUMN git_base_sha TEXT');
+      if (!taskColumns.includes('git_head_sha')) db.exec('ALTER TABLE roz_tasks ADD COLUMN git_head_sha TEXT');
+      const addReview = !taskColumns.includes('review_policy');
       const sessionColumns = getColumnNames(db, 'roz_sessions');
       if (!sessionColumns.includes('last_task_event_id')) {
         db.exec('ALTER TABLE roz_sessions ADD COLUMN last_task_event_id INTEGER DEFAULT 0');

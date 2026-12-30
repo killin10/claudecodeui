@@ -11,6 +11,7 @@ import { followups } from './roz-followups.service.js';
 import { resolveTaskExecution, taskModelWorkspace } from './roz-actions.js';
 import { rozDigestService } from './roz-digest.service.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
+import { readTaskHead } from './roz-task-diff.js';
 import { reportResult, reviewResult } from './roz-results.js';
 import { recordTaskEvent, referencedEvents } from './roz-events.js';
 import { rozContext } from './roz-context-store.js';
@@ -337,14 +338,16 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
         effectiveCwd(current) || rozDb.getWorkspacePath(run.owner) || undefined, 'reviewer');
     }
   }
+  const delivery = name === 'deliver_result' && run.role === 'executor';
+  const gitHeadSha = delivery ? await readTaskHead(rozService.task(run.owner, run.task)) : undefined;
   return command(run.owner, 'report:' + id, args, () => {
     rozDb.taskOrigin(run.owner,run.task);
-    if (reviewer) {
+    if (reviewer || delivery) {
       const live = refresh(run);
       if (live?.id !== run.id) throw new Error('Roz turn has ended.');
       // A steering ACK during asynchronous model discovery changed this same
       // run's scope. Reject the stale request without retiring the live turn.
-      if (live.revision !== run.revision) throw new RozError('reviewRevisionChanged', 409);
+      if (reviewer && live.revision !== run.revision) throw new RozError('reviewRevisionChanged', 409);
     }
     const review = name === 'request_review' || run.role === 'reviewer';
     requireRunningTask(run, review);
@@ -360,6 +363,7 @@ async function report(run: AuthenticatedRun, input: RozRunInput, name: string, a
       throw new RozError('invalidResult');
     }
     const question = name === 'ask_user' ? bounded(args.question, 'question', 8000) : '';
+    if (gitHeadSha) rozDb.recordTaskCommit(run.owner, run.task, 'head', gitHeadSha);
     return reportResult(run, id, { ...args, artifacts: args.artifacts ?? [],
       outcome: question ? 'waiting' : 'completed', question },
       Boolean(input.task && (input.review?.action === 'approve_review' || input.humanReviewReply)));
