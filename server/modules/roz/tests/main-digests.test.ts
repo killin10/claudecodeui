@@ -85,6 +85,85 @@ test('main timeline excludes task streams/events, other roles and owners; same-d
   assert.equal(prompts.length,2);
 });
 
+test('active Side Chats roll up independently by date, with links, late exclusion and no automatic memory', async () => {
+  const db = getConnection();
+  db.exec(`INSERT INTO roz_threads(id,owner,title,created_at,updated_at) VALUES
+      ('a',1,'Branch A',1,1),('b',1,'Branch B',1,1),('c',2,'Other',1,1);
+    INSERT INTO sessions(session_id,provider,user_id) VALUES('a','pi',1),('b','pi',1);
+    INSERT INTO roz_sessions(id,owner,model,directory,session_id,thread_id) VALUES
+      ('a',1,'m','a','a','a'),('b',1,'m','b','b','b');
+    INSERT INTO roz_runs(id,owner,kind,revision,roz_session_id,state,model,input,session_id)
+      VALUES('side',1,'main',1,'a','active','m','{}','a');
+    INSERT INTO session_extensions(session_id,digest_excluded) VALUES('b',1);
+    INSERT INTO roz_timeline_entries(owner,role,body,created_at,thread_id) VALUES
+      (1,'user','Branch A discussion about long-running design choices','${at}','a'),
+      (1,'user','Branch B hidden decision must not appear','${at}','b'),
+      (2,'user','Foreign decision must not appear','${at}','c')`);
+  message('Main decision: should not wait for a busy branch.');
+  await sweep();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Main decision/);
+  assert.doesNotMatch(prompts[0], /Branch|Foreign/);
+  db.exec("UPDATE roz_runs SET state='succeeded'");
+  const reply = () => JSON.stringify({...output, summary:'Side draft only'});
+  await sweep(reply);
+  assert.match(prompts[1], /Branch A discussion/);
+  db.prepare("INSERT INTO roz_timeline_entries(owner,role,body,created_at,thread_id) VALUES(1,'assistant',?,?,'a')")
+    .run('Another long response from the same day.', at);
+  await sweep(reply);
+  await sweep(reply);
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[2], /Side draft only[\s\S]*Another long/);
+  assert.doesNotMatch(prompts.join(' '), /Branch B|Foreign/);
+  const chats = (id?: string|null) => rozDigestService.list(1,{kind:'chat'},id).items;
+  assert.equal(chats().length, 2);
+  assert.deepEqual(chats(null).map(i => i.link), ['/roz']);
+  assert.deepEqual(chats('a').map(i => i.link), ['/roz?thread=a']);
+  assert.equal(rozDigestService.items(1,'ready',10).find(d => d.link === '/roz?thread=a')?.sourceMsgCount, 2);
+  await rozConsolidation.run(1, async (_,prompt) => {
+    assert.doesNotMatch(prompt, /Side draft only/);
+    assert.match(prompt, /Shared contracts/);
+    return noChanges;
+  });
+  db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES('a',1)");
+  assert.deepEqual(chats('a'), []);
+  db.exec("DELETE FROM session_extensions WHERE session_id='b'");
+  await sweep(() => {
+    db.exec("INSERT INTO session_extensions(session_id,digest_excluded) VALUES('b',1)");
+    return reply();
+  });
+  assert.equal(prompts.length, 4);
+  db.exec("DELETE FROM session_extensions WHERE session_id='b'");
+  assert.deepEqual(chats('b'), []);
+  await sweep(reply);
+  assert.equal(chats('b').length, 1);
+});
+
+test('Side Chat daily sources honor project exclusions, nested source links and per-day identity', async () => {
+  const db = getConnection();
+  db.exec(`UPDATE roz_profiles SET settings=json_set(settings,'$.digest.excludedProjects',json('["/blocked"]'));
+    UPDATE roz_tasks SET cwd='/blocked/project',status='completed',summary='excluded delivery';
+    INSERT INTO roz_timeline_entries(owner,entry_kind,role,subject_task_id,body)
+      VALUES(1,'task_event','delivery','work','task report');
+    INSERT INTO roz_threads(id,owner,title,created_at,updated_at,source_kind,source_ref) VALUES
+      ('first',1,'first',0,0,'task_delivery','1'),('nested',1,'nested',0,0,'main_message','2');
+    INSERT INTO roz_timeline_entries(owner,thread_id,role,created_at,body) VALUES
+      (1,'first','user','2026-01-01','First branch should be excluded via its task source'),
+      (1,'nested','user','2026-01-01','Nested branch should also be excluded via the first one'),
+      (1,'nested','assistant','2026-01-02','已完成初步排查。')`);
+  await sweep();
+  assert.equal(prompts.length, 0);
+  assert.deepEqual(list(), []);
+  db.exec("UPDATE roz_tasks SET cwd='/blocked-other'");
+  await sweep();
+  await sweep();
+  const nested = () => rozDigestService.list(1,{kind:'chat'},'nested').items;
+  assert.deepEqual(nested().map(d => d.refId), ['roz-side:nested:2026-01-02','roz-side:nested:2026-01-01']);
+  db.exec("UPDATE roz_profiles SET settings=json_set(settings,'$.digest.includeTaskSessions',json('false'))");
+  assert.deepEqual(nested(), []);
+  assert.deepEqual(list(), []);
+});
+
 test('main digests request concise user corrections and pass decisions to consolidation', async () => {
   message('I will use the browser to check the report.', 'assistant');
   message('Stop. Use the read-only API instead because the browser can change settings.');
@@ -109,6 +188,8 @@ test('main open items follow exact task references across pages, without changin
       VALUES('${id}',1,'归档','','',0,'m','completed',1,0),('other',2,'归档','','',0,'m','completed',1,0),
       ('deleted',1,'归档','','',0,'m','completed',1,1);
     UPDATE roz_tasks SET status='stopped' WHERE id='work'`);
+  db.exec(`INSERT INTO roz_threads(id,owner,title,created_at,updated_at) VALUES('side',1,'branch',0,0);
+    UPDATE roz_tasks SET origin_thread_id='side' WHERE id='${id}'`);
   message('Review the deployment and archive the old order after confirmation.');
   const openItems = [
     '旧单归档 [收尾](/roz/tasks/'+id+')', '部署 '+id,

@@ -772,7 +772,7 @@ test('REST rejects invalid owners, unsupported anchors and concurrent stale edit
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 });
 
-test('executor cannot enumerate or read arbitrary Follow-ups, including by guessing a valid id', async () => {
+test('live executor can read owner Follow-ups but cannot create them', async () => {
   const { id } = followups.create(1, message());
   const run = start();
   const session = run.rozSessionId;
@@ -793,7 +793,7 @@ test('executor cannot enumerate or read arbitrary Follow-ups, including by guess
   assert.ok(!requiredRozTools(run.task).includes('create_followup'));
   assert.ok(!requiredRozTools(run.task, true).includes('create_followup'));
   const listed = await rpc(run.token, { id: 1, method: 'tools/list' });
-  assert.doesNotMatch(JSON.stringify(listed.payload?.result), /followup/);
+  assert.match(JSON.stringify(listed.payload?.result), /list_followups/);
   assert.ok(!requiredRozTools(run.task, true).includes('read_followup'));
   for (const name of ['read_followup', 'list_followups', 'create_followup']) {
     const result = await rpc(run.token, {
@@ -801,6 +801,10 @@ test('executor cannot enumerate or read arbitrary Follow-ups, including by guess
       method: 'tools/call',
       params: { name, arguments: name === 'read_followup' ? { id } : name === 'create_followup' ? { title: 'Forbidden' } : {} },
     });
-    assert.equal(result.payload?.result?.isError, true);
+    if (name === 'create_followup') assert.equal(result.payload?.result?.isError, true);
+    else {
+      assert.ok(!result.payload?.result?.isError);
+      assert.match(JSON.stringify(result.payload?.result), /main_message/);
+    }
   }
 });

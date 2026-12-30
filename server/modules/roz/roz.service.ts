@@ -78,7 +78,8 @@ export type RozTaskRunInput = RozRunInputBase & {
     readonly id: string;
     readonly title: string;
     readonly summary: string;
-    readonly artifacts: ReadonlyArray<{ readonly title: string; readonly path: string | null }>;
+    readonly eventId?: number;
+    readonly artifacts: ReadonlyArray<{ readonly title: string; readonly path: string | null; readonly id?: string; readonly version?: number }>;
     readonly files: ReadonlyArray<Readonly<NonNullable<RozDetail['files']>[number]>>;
   }>;
   latestArtifacts?: Array<{ title: string; body: string; version: number }>;
@@ -436,19 +437,19 @@ function ensureRozSession(owner: number, id: string, selection: RozExecution, re
   return key;
 }
 
-// Main may import one explicitly quoted delivery per completed Side Chat dependency.
+// Cross-thread imports require one explicitly quoted delivery per completed dependency.
 // Freeze that exact event into the initial run; never defer authorization or follow future revisions.
 function selectedOutputs(owner: number, runId?: string | null) {
   const origin = runId ? rozDb.creationOrigin(owner,runId) : undefined;
   const selected = new Map<string,number>();
-  if (origin && origin.id === null) {
+  if (origin) {
     const input = parseRozRunInput(origin.input);
     if (!input.task && input.interactive) {
       const refs = new Set<string>();
       referencedEvents(owner,input.request,refs);
       for (const ref of refs) {
         const event = rozDb.getReferencedEvent(owner,ref);
-        if (event?.kind === 'delivery' && rozDb.getTask(owner,event.taskId)?.originThreadId)
+        if (event?.kind === 'delivery' && rozDb.getTask(owner,event.taskId)?.originThreadId !== origin.id)
           selected.set(event.taskId,selected.has(event.taskId) ? 0 : Number(ref));
       }
     }
@@ -467,7 +468,7 @@ function parseDependencies(owner: number, id: string, value: unknown, editing = 
   if (states.some(unavailableDependency)) invalid('invalidDependencies');
   for (const parent of ids) {
     if (rozDb.getTask(owner,parent)?.originThreadId === origin) continue;
-    if (origin || !selected.get(parent) || states.some(s=>s.busy || s.status!=='completed')) invalid('invalidDependencies');
+    if (!selected.get(parent) || states.some(s=>s.busy || s.status!=='completed')) invalid('invalidDependencies');
   }
   if (editing) {
     // A new cycle must reach this task from one of its replacement parents.
@@ -495,13 +496,13 @@ function upstreamOutputs(owner: number, ids: string[], origin: string|null, sele
     const parent = task(owner,id);
     if (parent.originThreadId!==origin) {
       const eventId = selected?.get(id);
-      if (origin || !eventId) return invalid('invalidDependencies');
+      if (!eventId) return invalid('invalidDependencies');
       const event = rozDb.getReferencedEvent(owner,String(eventId));
       if (event?.taskId!==id || event.kind!=='delivery') return invalid('invalidDependencies');
       return [{
-        id,title:parent.title,summary:event.body,
-        artifacts:rozDb.listEventArtifactsForEntries([eventId]).slice(0,10).map(({title,version})=>({
-          title,path:directory ? rozArtifactPath(directory,id,version) : null,
+        id,eventId,title:parent.title,summary:event.body,
+        artifacts:rozDb.listEventArtifactsForEntries([eventId]).filter(a=>a.task===id).slice(0,10).map(({id:artifactId,title,version})=>({
+          id:artifactId,title,version,path:directory ? rozArtifactPath(directory,id,version) : null,
         })),
         files:rozDb.listOutputFilesForEntries([eventId]).slice(0,100).map(outputFileView).filter(f=>!f.unavailable),
       }];

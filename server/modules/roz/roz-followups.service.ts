@@ -83,7 +83,7 @@ function item(row: Row, now: number): Followup {
   const snoozedUntil = row.snoozed_until;
   const href = kind === 'side_chat' ? '/roz?thread=' + ref : kind === 'task' ? '/roz/tasks/' + encodeURIComponent(ref)
     : kind === 'session' ? '/session/' + encodeURIComponent(ref)
-    : kind === 'task_delivery' ? '/roz#roz-event-' + ref
+    : kind === 'task_delivery' ? '/roz' + (row.threadId ? '?thread=' + row.threadId : '') + '#roz-event-' + ref
     : kind === 'main_message' ? `/roz?${row.threadId ? 'thread=' + row.threadId + '&' : ''}followupSource=${id}` : null;
   return {
     id,
@@ -484,12 +484,14 @@ function memory(owner: number, request: string, quoted: Set<string>, threadId: s
   return result.length ? result : undefined;
 }
 
-function readTool(owner: number, name: string, args: Input, threadId?: string) {
+function readTool(owner: number, name: string, args: Input) {
   enabled();
-  fields(args, name === 'read_followup' ? ['id'] : ['state']);
-  const items = list(owner).items.filter(i => threadId
-    ? rozDb.thread(owner, threadId).followupId === i.id
-    : !i.source.threadId);
+  fields(args, [name === 'read_followup' ? 'id' : 'state', 'threadId']);
+  const { threadId } = args;
+  if (threadId !== undefined && (typeof threadId !== 'string' || !threadId.trim())) fail();
+  const linked = threadId && threadId !== 'main' ? rozDb.thread(owner, threadId).followupId : null;
+  const items = list(owner).items.filter(i => threadId === undefined ||
+    (threadId === 'main' ? !i.source.threadId : i.source.threadId === threadId || i.id === linked));
   if (name === 'list_followups') {
     const state = args.state === undefined ? 'open' : args.state;
     if (state !== 'all' && state !== 'open' && state !== 'snoozed') fail();

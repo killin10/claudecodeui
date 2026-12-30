@@ -6,7 +6,7 @@ import { redactSessionText } from '@/shared/index.js';
 
 import { getConnection } from '../connection.js';
 
-import { digestReason, digestRuleJoins } from './digest-exclusion.js';
+import { digestReason, digestRuleJoins, digestTaskEligible } from './digest-exclusion.js';
 import { ownerVisibilityFilter } from './session-visibility.js';
 
 const timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -141,17 +141,7 @@ function chatBranch(owner: number, searching: boolean, onlyOpenItems?: boolean) 
 }
 
 const taskSummary = "COALESCE(NULLIF(t.digest,''),t.summary)";
-const taskWhere = `WHERE t.owner=? AND NOT t.deletion
-    AND NOT EXISTS (SELECT 1 FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
-      ${digestRuleJoins('b.owner')}
-      WHERE b.owner=t.owner AND b.task_id=t.id AND ${digestReason} IS NOT NULL)
-    AND NOT EXISTS(SELECT 1 FROM roz_profiles cfg WHERE cfg.owner=t.owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0)
-    AND (
-      NOT EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once')
-      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='cron')
-      OR EXISTS(SELECT 1 FROM roz_triggers tr WHERE tr.task_id=t.id AND tr.kind='once' AND json_extract(tr.spec_json,'$.reminderOnly')=0)
-      OR EXISTS(SELECT 1 FROM roz_artifacts a WHERE a.task_id=t.id)
-      OR EXISTS(SELECT 1 FROM roz_output_files f WHERE f.task_id=t.id))`;
+const taskWhere = `WHERE t.owner=? AND ${digestTaskEligible}`;
 const taskText = `digest_search_text(t.title,${taskSummary},t.summary,i.prompt,t.cwd,t.provider,t.status,
       (SELECT group_concat(label,' ') FROM (${taskLabels('t.id')})),
       (SELECT e.body FROM roz_timeline_entries e WHERE e.subject_task_id=t.id AND e.owner=t.owner
@@ -218,16 +208,25 @@ export const sessionDigestsDb = {
   // Resolve main digest references independently of the search page, under the same visibility rules.
   completedTaskIds(owner: number, ids: string[]) {
     return getConnection().prepare(`SELECT t.id FROM roz_tasks t ${taskWhere}
-      AND t.origin_thread_id IS NULL AND t.status='completed' AND t.id IN (SELECT value FROM json_each(?))`)
+      AND t.status='completed' AND t.id IN (SELECT value FROM json_each(?))`)
       .pluck().all(owner, JSON.stringify(ids)) as string[];
   },
-  // Delivery projection only: never read task transcripts or re-summarize task events.
+  // Each Side Chat delivery is immutable evidence. Do not replay it on task edits or archive.
+  // Main and older tasks without delivery events retain their cumulative summary and cursor.
   taskIncrements(owner: number, since: number, afterId: string) {
     return getConnection().prepare(`
-      SELECT t.id,t.updated,t.title,t.cwd,${taskSummary} AS summary FROM roz_tasks t ${taskWhere}
-      AND t.origin_thread_id IS NULL AND t.status='completed' AND trim(${taskSummary})<>''
-      AND (t.updated,t.id)>(?,?) ORDER BY t.updated,t.id LIMIT 50
-    `).all(owner,since,afterId) as { id:string; updated:number; title:string; cwd:string; summary:string }[];
+      WITH evidence AS (
+        SELECT t.id,t.title,t.cwd,t.origin_thread_id AS threadId,m.id AS eventId,
+          CASE WHEN m.id IS NULL THEN t.updated ELSE coalesce(nullif(m.event_time,0),round(unixepoch(m.created_at,'subsec')*1000)) END AS updated,
+          CASE WHEN m.id IS NULL THEN t.id ELSE t.id||':'||printf('%020d',m.id) END AS cursor,
+          CASE WHEN m.id IS NULL THEN ${taskSummary} ELSE m.body END AS summary
+        FROM roz_tasks t LEFT JOIN roz_timeline_entries m ON m.subject_task_id=t.id AND m.owner=t.owner
+          AND m.thread_id=t.origin_thread_id AND m.stream_task_id IS NULL AND m.entry_kind='task_event' AND m.role='delivery'
+        ${taskWhere} AND t.status='completed'
+      ) SELECT * FROM evidence WHERE trim(summary)<>'' AND (updated,cursor)>(?,?) ORDER BY updated,cursor LIMIT 50
+    `).all(owner,since,afterId) as {
+      id:string; updated:number; cursor:string; title:string; cwd:string; summary:string; threadId:string|null; eventId:number|null;
+    }[];
   },
   search(owner: number, input: Search, threadId?: string | null) {
     const terms = input.query?.trim().split(/\s+/).filter(Boolean) ?? [];

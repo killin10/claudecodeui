@@ -1,11 +1,12 @@
 import type { RozDigestExclusion } from '../../../../shared/roz.js';
 import { getConnection } from '../connection.js';
 
-import { digestReason, digestRuleJoins } from './digest-exclusion.js';
+import { digestReason, digestRuleJoins, excludedThreadIds } from './digest-exclusion.js';
 import { sessionExtensionsDb } from './session-extensions.db.js';
 
 const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const mainTime = "coalesce(nullif(event_time,0),round(unixepoch(created_at,'subsec')*1000))";
+const entryTime = (alias: '' | 'm.') => `coalesce(nullif(${alias}event_time,0),round(unixepoch(${alias}created_at,'subsec')*1000))`;
+const mainTime = entryTime('');
 const mainDate = `date(${mainTime}/1000.0,'unixepoch')`;
 // Daily rollups lack per-message attribution. Exclude the whole affected UTC day, including any
 // prior draft, if either the accepted request or its reply belongs to an excluded Main generation.
@@ -18,8 +19,11 @@ const excludedMainDays = `WITH hidden AS MATERIALIZED (
     WHERE owner=@owner AND thread_id IS NULL AND stream_task_id IS NULL AND entry_kind='message'
       AND (id IN (SELECT revision FROM hidden) OR run_id IN (SELECT id FROM hidden))`;
 // This projection must never include task events, task streams or native provider history.
-const mainSource = `FROM roz_timeline_entries WHERE owner=@owner AND stream_task_id IS NULL AND thread_id IS NULL
-  AND entry_kind='message' AND role IN ('user','assistant') AND ${mainDate} NOT IN (${excludedMainDays})`;
+const conversation = `FROM roz_timeline_entries WHERE owner=@owner AND stream_task_id IS NULL
+  AND subject_task_id IS NULL AND entry_kind='message' AND role IN ('user','assistant')`;
+const mainSource = conversation + ` AND thread_id IS NULL AND ${mainDate} NOT IN (${excludedMainDays})`;
+const activeChat = `SELECT b.thread_id FROM roz_runs r JOIN roz_sessions b ON b.id=r.roz_session_id AND b.owner=r.owner
+  WHERE r.owner=@owner AND r.task_id IS NULL AND r.state='active'`;
 const eligible = `s.isArchived=0 AND NOT EXISTS(SELECT 1 FROM roz_sessions a WHERE a.session_id=s.session_id)
   AND (NULLIF(s.provider_session_id,'') IS NOT NULL OR NULLIF(s.jsonl_path,'') IS NOT NULL
     OR EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.session_id)
@@ -79,14 +83,23 @@ export const digestQueueDb = {
   },
   mainIdle(owner: number, after: number, idleMinutes: number) {
     const latest = getConnection().prepare(`SELECT ${mainTime} AS time ${mainSource} AND id>@after
-      AND NOT EXISTS (SELECT 1 FROM roz_runs WHERE owner=@owner AND task_id IS NULL AND state='active')
+      AND NOT EXISTS (${activeChat} AND b.thread_id IS NULL)
       ORDER BY id DESC LIMIT 1`).get({owner,after}) as { time:number|null } | undefined;
     return latest?.time != null && latest.time <= Date.now() - idleMinutes * 60000;
   },
-  mainMessages(owner: number, after: number) {
+  // Keep each branch's idle window and watermark independent, including across session rotation.
+  sideChats(owner: number) {
+    return getConnection().prepare(`SELECT h.id,h.title,m.id AS latest,${entryTime('m.')} AS time,
+        EXISTS (${activeChat} AND b.thread_id=h.id) AS busy
+      FROM roz_threads h JOIN roz_timeline_entries m ON m.id=(
+        SELECT id ${conversation} AND thread_id=h.id ORDER BY id DESC LIMIT 1)
+      WHERE h.owner=@owner AND h.archived_at IS NULL AND h.id NOT IN (${excludedThreadIds})
+      ORDER BY m.id`).all({owner}) as {id:string; title:string; latest:number; time:number; busy:number}[];
+  },
+  mainMessages(owner: number, after: number, threadId: string | null = null) {
     // One lookahead entry distinguishes a finished date from an unfinished slice.
-    return getConnection().prepare(`SELECT id,role,body,${mainTime} AS time ${mainSource}
-      AND id>@after ORDER BY id LIMIT 101`).all({owner,after}) as
+    return getConnection().prepare(`SELECT id,role,body,${mainTime} AS time ${threadId ? conversation + ' AND thread_id=@threadId' : mainSource}
+      AND id>@after ORDER BY id LIMIT 101`).all({owner,after,threadId}) as
       {id:number; role:'user'|'assistant'; body:string; time:number}[];
   },
   owners() {

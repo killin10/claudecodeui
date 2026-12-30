@@ -7,7 +7,7 @@ import type { RozThreadDigest, RozDigestItem, RozDigestEvent, RozDigestJob, RozD
 
 import { availableAuxiliary } from './roz-digest-settings.js';
 import { INSTRUCTION, parseSummary } from './roz-digest-format.js';
-import { RozError, rozStrings } from './roz-i18n.js';
+import { RozError } from './roz-i18n.js';
 import { mainDigests } from './roz-main-digests.js';
 import { rozSessionReader } from './roz-session-reader.service.js';
 import { rozService } from './roz.service.js';
@@ -233,15 +233,16 @@ async function processChat(
   return result;
 }
 
-async function processMain(owner: number, config: DigestConfig, draft: typeof deps.draft,
-  active: () => boolean, signal?: AbortSignal) {
-  const slice = mainDigests.prepare(owner, config.idleMinutes);
+async function processDiscussion(owner: number, config: DigestConfig, draft: typeof deps.draft,
+  active: () => boolean, visited: Set<string | null>, signal?: AbortSignal) {
+  const slice = mainDigests.prepare(owner, config.idleMinutes, visited);
   if (!slice) return false;
+  visited.add(slice.threadId);
   if (!slice.prompt) return slice.publish(null,'rule');
   if (!reserveModelCall(owner,config.maxPerHour)) return false;
   const started = Date.now();
   const job = {
-    sessionId:'roz-main:'+slice.date, title:rozStrings(owner).digestMain+' · '+slice.date,
+    sessionId:slice.sessionId, title:slice.title,
     provider:'Roz', cursor:0, total:1, slice:1, maxSlices:1, startedAt:new Date(started).toISOString(),
   };
   jobs.set(owner,job);
@@ -284,7 +285,9 @@ export async function sweepDigests(
   try {
     if (!target && batch > 0 && !signal?.aborted) {
       try {
-        if (await processMain(owner,config,io.draft,active,signal)) processed++;
+        const seen = new Set<string | null>();
+        while (processed < batch && active() && !signal?.aborted &&
+            await processDiscussion(owner,config,io.draft,active,seen,signal)) processed++;
       } catch (error) {
         lastError = redactSessionText(error instanceof Error ? error.message : 'Main digest failed.').slice(0,300);
       }
@@ -441,7 +444,8 @@ export const rozDigestService = {
               link: '/session/' + encodeURIComponent(r.sessionId),
             }));
     const terms = params.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-    const main = threadId || params.kind === 'task' || params.projectPath ? [] : mainActivity(owner).filter(day=>{
+    const main = params.kind === 'task' || params.projectPath ? [] : mainActivity(owner).filter(day=>{
+      if (threadId !== undefined && day.threadId !== threadId) return false;
       if (day.status !== 'ready' || (params.onlyOpenItems && !day.openItems.length)) return false;
       const time = Date.parse(day.lastActivityAt);
       if ((params.since && !(time >= Date.parse(params.since))) || (params.until && !(time <= Date.parse(params.until)))) return false;
@@ -459,10 +463,12 @@ export const rozDigestService = {
         if ((params.since && !(d.archivedAt>=Date.parse(params.since))) ||
             (params.until && !(d.archivedAt<=Date.parse(params.until)))) return [];
         const artifacts = d.artifacts.map(a=>a.title);
-        const text = [d.title,d.summary,...artifacts].join(' ').toLowerCase();
+        const text = [d.title,d.summary,...artifacts,...(d.deliveries ?? []).map(item => item.summary)].join(' ').toLowerCase();
         if (!terms.every(term=>text.includes(term))) return [];
         return [{kind:'chat' as const,refId:'roz-side:'+id,sessionId:null,provider:'roz',projectPath:null,
-          title:d.title,status:d.status,summary:d.summary,topics:[],decisions:[],artifacts,openItems:[],
+          title:d.title,status:d.status,summary:d.summary,topics:[],decisions:d.decision ? [d.decision] : [],artifacts,openItems:[],
+          ...(d.conclusionLink && {conclusionLink:d.conclusionLink}),
+          ...(d.deliveries?.length && {deliveries:d.deliveries.slice(0,10)}),
           lastActivityAt:new Date(d.archivedAt).toISOString(),link:'/roz?thread='+id}];
       });
     const merged = [...items,...main,...side].sort((a,b)=>(b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''));

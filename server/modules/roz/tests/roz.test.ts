@@ -136,7 +136,9 @@ test('background readability rules leave the main prompt byte-for-byte unchanged
   assert.match(main, /worktree:true.*worktreeBranchMode:create/);
   assert.match(main, /pass sensor with cron or use manage_task action sensor \(null to detach\)/);
   assert.match(main, /Probe Now runs only the probe and wakes the model only for new events/);
-  const previous = main.replace(/When deliveryReply is true, .*?on that turn\. /, '').replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
+  assert.match(main, /For cross-chat read-only references, require one exact delivery link/);
+  const previous = main.replace(/For cross-chat read-only references, .*?all prerequisites completed\. /, '')
+    .replace(/When deliveryReply is true, .*?on that turn\. /, '').replace(/For an ordinary question,[\s\S]*?Never use choices for approval or commands\. /, '')
     .replace(/Only when isolation is requested .*?deadline and dependsOn are allowed\. /, '');
   assert.equal(createHash('sha256').update(previous).digest('hex'),
     '0c4971469c5a1205e454aa32f77551eaffb04afa942b44b245db32f8a7ed9854');
@@ -1220,7 +1222,7 @@ test('Antigravity tasks sharing a directory receive separate turn capabilities, 
     assert.doesNotMatch(bound.context!, /Private/);
     const tools = (await list(bound.capability)).payload?.result?.tools as Array<{ name: string }>;
     assert.deepEqual(tools.map(tool => tool.name), ['notify_user', 'ask_user', 'deliver_result', 'read_memory',
-      'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'list_tasks', 'get_task', 'read_artifact']);
+      'list_activity_digests', 'list_sessions', 'search_sessions', 'read_session', 'list_tasks', 'get_task', 'read_artifact', 'list_followups', 'read_followup']);
     assert.deepEqual(requiredRozTools(turn.task.id), tools.map(tool => tool.name));
   }
   const call = async (name: string, args: object, error = false) => {

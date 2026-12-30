@@ -76,7 +76,7 @@ function finish(run: RozRun, state: RozRun['state'] = 'succeeded', output = '') 
 }
 async function call(run: ReturnType<typeof start>, name: string, extra = {}, denied = false) {
   const reply = await rpc(run.token, { id: 1, method: 'tools/call', params: {
-    name, arguments: { eventKey: run.id, summary: name, ...extra },
+    name, arguments: Object.hasOwn(historyCalls, name) ? extra : { eventKey: run.id, summary: name, ...extra },
   } }, run.token === reportToken(run) ? run.session : undefined);
   assert.equal(Boolean(reply.payload?.result?.isError), denied, JSON.stringify(reply.payload));
   return (reply.payload!.result!.content as Array<{ text: string }>)[0].text;
@@ -89,9 +89,11 @@ const historyCalls = {
   list_tasks: {},
   get_task: { taskId: 'local' },
   read_artifact: { taskId: 'local', artifactId: 'local-file' },
+  list_followups: {},
+  read_followup: { id: 1 },
 };
 const mainOnly = ['create_task', 'reply_to_task', 'manage_task', 'delete_task', 'update_profile', 'update_memory',
-  'list_followups', 'read_followup', 'create_followup'];
+  'create_followup'];
 const reportToken = (run: RozRun) =>
   db.prepare('SELECT report_token FROM roz_sessions WHERE id=?').pluck().get(run.rozSessionId) as string;
 
@@ -179,6 +181,7 @@ test('executor history is owner-only and read-only with both credentials; review
       assert.deepEqual(await listed(token), [...base, 'request_review']);
       const read = async (name: keyof typeof historyCalls) =>
         JSON.parse(await call(executor, name, { ...historyCalls[name], owner: 2, ownedOnly: false }));
+      assert.deepEqual(JSON.parse(await call(executor, 'list_followups', {})), []);
       const digests = await read('list_activity_digests');
       assert.ok(digests.items.some((item: { summary: string }) => item.summary === 'my digest'));
       assert.doesNotMatch(JSON.stringify(digests), /foreign/i);
@@ -2055,7 +2058,7 @@ test('Codex schema changes retire only affected native roles and preserve compat
   }
   process.env.ROZ_FOLLOWUPS_MODE = 'off';
   syncCodexToolVersions();
-  assert.deepEqual(flags(), [1, 0, 0, 0, 1, 0, 0]);
+  assert.deepEqual(flags(), [1, 1, 0, 1, 1, 0, 0]);
   assert.notEqual(rozService.ensureRozSession(1, '', codex), keys[0]);
   assert.equal(sessionsDb.getSessionById(keys[0])!.provider_session_id, keys[0] + '-thread');
 });

@@ -2615,7 +2615,8 @@ test('Pi Roz keeps userPrompt clean, uses persistent reportToken, unwraps legacy
   assert.ok(rozDb.findLiveRunByCapability(binding.token));
   assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_memory'));
   assert.ok(binding.tools?.includes('mcp__cloudcli_roz__read_artifact'));
-  assert.ok(!binding.tools?.includes('mcp__cloudcli_roz__list_followups'));
+  assert.ok(binding.tools?.includes('mcp__cloudcli_roz__list_followups'));
+  assert.ok(!binding.tools?.includes('mcp__cloudcli_roz__create_followup'));
   assert.deepEqual(capturedReportArgs, [{ session: appSessionId, token: reportToken }]);
   assert.match(binding.systemPrompt ?? '', /ROLE_INSTRUCTIONS/);
   assert.match(binding.systemPrompt ?? '', /REPORT_HELPER\(aaaaaa\)/);

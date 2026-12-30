@@ -28,7 +28,7 @@ const validSession = `NOT EXISTS (
 // Historical task events survive deletion. A surviving id alone is not evidence of access.
 const sources = `FROM roz_timeline_entries e
   LEFT JOIN roz_tasks t ON t.id=e.subject_task_id AND t.owner=e.owner AND t.deletion=0
-  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND (e.thread_id IS NULL OR @kind='main_message') AND e.body<>''
+  WHERE e.owner=@owner AND e.stream_task_id IS NULL AND e.body<>''
     AND ((@kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
       OR (@kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND t.id IS NOT NULL))`;
 
@@ -41,11 +41,15 @@ export const rozFollowupsDb = {
       : selector ? ['f.anchor_kind=? AND f.anchor_ref=?', selector.kind, selector.ref] : ['f.closed_at IS NULL'];
     return getConnection()
       .prepare(
-        `SELECT f.*, e.thread_id AS threadId, COALESCE(e.subject_task_id,t.id) AS taskId,
+        `SELECT f.*, COALESCE(e.thread_id,t.origin_thread_id,
+          CASE WHEN f.anchor_kind='side_chat' THEN f.anchor_ref END,
+          (SELECT COALESCE(b.thread_id,p.origin_thread_id) FROM roz_sessions b
+            LEFT JOIN roz_tasks p ON p.id=b.task_id AND p.owner=b.owner
+            WHERE b.owner=f.owner AND b.session_id=s.session_id)) AS threadId, COALESCE(e.subject_task_id,t.id) AS taskId,
         (e.id IS NOT NULL OR t.id IS NOT NULL OR s.session_id IS NOT NULL OR
           (f.anchor_kind='side_chat' AND EXISTS(SELECT 1 FROM roz_threads h WHERE h.owner=f.owner AND h.id=f.anchor_ref))) AS available
       FROM roz_followups f LEFT JOIN roz_timeline_entries e ON e.owner=f.owner
-      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND (e.thread_id IS NULL OR f.anchor_kind='main_message') AND e.body<>''
+      AND e.id=CAST(f.anchor_ref AS INTEGER) AND e.stream_task_id IS NULL AND e.body<>''
       AND ((f.anchor_kind='main_message' AND e.entry_kind='message' AND e.role IN ('user','assistant') AND e.subject_task_id IS NULL)
         OR (f.anchor_kind='task_delivery' AND e.entry_kind='task_event' AND e.role='delivery' AND EXISTS (
           SELECT 1 FROM roz_tasks t WHERE t.owner=f.owner AND t.id=e.subject_task_id AND t.deletion=0)))

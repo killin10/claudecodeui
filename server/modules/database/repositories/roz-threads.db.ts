@@ -3,16 +3,13 @@ import { AppError } from '@/shared/index.js';
 
 import type { RozExecution, RozPresence, RozThread, RozThreadSource } from '../../../../shared/roz.js';
 
-import { digestReason, digestRuleJoins } from './digest-exclusion.js';
+import { digestTaskEligible, excludedThreadIds } from './digest-exclusion.js';
 
-// Frozen summaries lack per-source attribution. Recheck inputs for history and both consolidation passes.
-const visibleDigest = `AND id NOT IN (
-      SELECT COALESCE(b.thread_id,t.origin_thread_id) FROM roz_sessions b
-      JOIN sessions s ON s.session_id=b.session_id
-      LEFT JOIN roz_tasks t ON t.id=b.task_id AND t.owner=b.owner
-      ${digestRuleJoins('b.owner')}
-      WHERE b.owner=@owner AND COALESCE(b.thread_id,t.origin_thread_id) IS NOT NULL
-        AND ${digestReason} IS NOT NULL)`;
+// Legacy archives may contain a delivery without event metadata. Fail closed when task input is off.
+const visibleDigest = `AND id NOT IN (${excludedThreadIds})
+  AND NOT EXISTS (SELECT 1 FROM roz_profiles cfg JOIN roz_timeline_entries m ON m.owner=cfg.owner
+    WHERE cfg.owner=@owner AND json_extract(cfg.settings,'$.digest.includeTaskSessions')=0
+      AND m.thread_id=roz_threads.id AND m.entry_kind='task_event' AND m.role='delivery')`;
 
 const columns = `h.id,h.title,h.auto_title AS autoTitle,h.source_kind AS kind,h.source_ref AS ref,
   h.followup_id AS followupId,f.version AS followupVersion,h.version,
@@ -225,52 +222,35 @@ export const rozThreadsDb = {
       )
       .pluck()
       .get(owner, id) as number;
-    const delivery =
-      includeTasks &&
-      (db
-        .prepare(
-          `SELECT e.id,substr(e.body,1,4096) AS body FROM roz_timeline_entries e
+    const excluded = db.prepare(`SELECT @id IN (${excludedThreadIds})`).pluck().get({id});
+    const deliveries = includeTasks && !excluded ? db.prepare(`
+      SELECT e.id AS eventId,t.id AS taskId,e.body FROM roz_timeline_entries e
       JOIN roz_tasks t ON t.id=e.subject_task_id AND t.owner=e.owner AND t.origin_thread_id=e.thread_id
-      WHERE e.owner=@owner AND e.thread_id=@id AND e.stream_task_id IS NULL AND e.role='delivery' AND t.deletion=0
-        AND NOT EXISTS (SELECT 1 FROM roz_sessions b JOIN sessions s ON s.session_id=b.session_id
-          ${digestRuleJoins('@owner')} WHERE b.owner=t.owner AND b.task_id=t.id AND ${digestReason} IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM roz_profiles cfg, json_each(cfg.settings,'$.digest.excludedProjects') p
-          WHERE cfg.owner=t.owner AND digest_project_contains(p.value,t.cwd)) ORDER BY e.id DESC LIMIT 1`,
-        )
-        .get({ owner, id }) as { id: number; body: string } | undefined);
-    const artifacts = delivery
-      ? (db
-          .prepare(
-            `SELECT a.id,substr(a.title,1,128) AS title FROM roz_artifacts a
-      JOIN roz_tasks t ON t.id=a.task_id WHERE t.owner=? AND t.origin_thread_id=? AND t.deletion=0
-        AND a.timeline_entry_id=? ORDER BY a.version DESC LIMIT 10`,
-          )
-          .all(owner, id, delivery.id) as { id: string; title: string }[])
-      : [];
-    // A chat-only conclusion must be explicit. Never infer a decision from conversational text.
-    const conclusion = db
-      .prepare(
-        `SELECT m.id,substr(m.body,1,4096) AS body FROM roz_timeline_entries m
-      JOIN roz_runs r ON r.id=m.run_id AND r.owner=m.owner
+      WHERE e.owner=@owner AND e.thread_id=@id AND e.stream_task_id IS NULL AND e.entry_kind='task_event'
+        AND e.role='delivery' AND t.status='completed' AND ${digestTaskEligible}
+      ORDER BY e.id DESC
+    `).all({owner,id}) as {eventId:number; taskId:string; body:string}[] : [];
+    const artifacts = deliveries.length ? db.prepare(`
+      SELECT a.id,a.title FROM roz_artifacts a JOIN roz_tasks t ON t.id=a.task_id
+      JOIN roz_timeline_entries m ON m.id=a.timeline_entry_id AND m.subject_task_id=t.id
+      WHERE t.owner=? AND t.origin_thread_id=? AND m.id IN (SELECT value FROM json_each(?))
+      ORDER BY m.id DESC,a.version DESC LIMIT 10
+    `).all(owner,id,JSON.stringify(deliveries.map(d=>d.eventId))) as {id:string; title:string}[] : [];
+    // Pair settled assistant text with the actual accepted user turn, not a nearby task card.
+    const replies = excluded ? [] : db.prepare(`
+      SELECT m.id,m.body,u.body AS request FROM roz_timeline_entries m
+      JOIN roz_runs r ON r.id=m.run_id AND r.owner=m.owner AND r.kind='main' AND r.state='succeeded'
       JOIN roz_sessions b ON b.id=r.roz_session_id AND b.thread_id=m.thread_id AND b.owner=m.owner
-      JOIN sessions s ON s.session_id=b.session_id ${digestRuleJoins('@owner')}
-      WHERE m.owner=@owner AND m.thread_id=@id AND m.stream_task_id IS NULL AND m.role='assistant'
-        AND ${digestReason} IS NULL AND (trim(m.body) LIKE '结论：%' OR trim(m.body) LIKE 'Conclusion:%')
-      ORDER BY m.id DESC LIMIT 1`,
-      )
-      .get({ owner, id }) as { id: number; body: string } | undefined;
-    if (conclusion && (!delivery || conclusion.id > delivery.id))
-      return { through, body: conclusion.body, artifacts, skipped: false };
-    const skipped =
-      !delivery &&
-      !!db
-        .prepare(
-          `SELECT 1 FROM roz_timeline_entries WHERE owner=? AND thread_id=?
-      AND stream_task_id IS NULL AND (role='delivery' OR (role='assistant' AND
-        (trim(body) LIKE '结论：%' OR trim(body) LIKE 'Conclusion:%')))`,
-        )
-        .get(owner, id);
-    return { through, body: delivery ? delivery.body : '', artifacts, skipped };
+      JOIN roz_timeline_entries u ON u.id=r.revision AND u.owner=m.owner AND u.thread_id=m.thread_id AND u.role='user'
+      WHERE m.owner=@owner AND m.thread_id=@id AND m.stream_task_id IS NULL AND m.entry_kind='message'
+        AND m.role='assistant' AND trim(m.body)<>''
+      ORDER BY m.id DESC LIMIT 50
+    `).all({owner,id}) as {id:number; body:string; request:string}[];
+    const skipped = !!excluded || (!deliveries.length && !replies.length && !!db.prepare(`
+      SELECT 1 FROM roz_timeline_entries WHERE owner=? AND thread_id=? AND stream_task_id IS NULL
+        AND role IN ('delivery','assistant') AND body<>''
+    `).get(owner,id));
+    return {through,deliveries,artifacts,replies,skipped};
   },
 
   // The active row survives foreground output until the worker observes host quiescence.
@@ -333,15 +313,19 @@ export const rozThreadsDb = {
   threadDigestIncrements(owner: number, since: number, afterId: string) {
     return getConnection().prepare(`
       SELECT id, archived_at AS archivedAt, json_extract(digest_json,'$.title') AS title,
-        json_extract(digest_json,'$.summary') AS summary
+        CASE WHEN json_type(digest_json,'$.deliveries') IS NULL THEN json_extract(digest_json,'$.summary')
+          ELSE json_extract(digest_json,'$.decision') END AS summary,
+        json_extract(digest_json,'$.conclusionLink') AS link
       FROM roz_threads WHERE owner=@owner AND archived_at IS NOT NULL AND (archived_at,id)>(@since,@afterId) ${visibleDigest}
         AND CASE WHEN json_valid(digest_json) THEN
           json_extract(digest_json,'$.status')='basic' AND json_type(digest_json,'$.title')='text'
           AND json_type(digest_json,'$.summary')='text'
-          AND trim(json_extract(digest_json,'$.summary'),char(9,10,13,32)) NOT IN ('','未形成结论')
+          AND trim(summary,char(9,10,13,32)) NOT IN ('','未形成结论')
+          AND NOT EXISTS (SELECT 1 FROM roz_timeline_entries m WHERE m.owner=@owner AND m.thread_id=roz_threads.id
+            AND m.role='delivery' AND m.entry_kind='task_event' AND substr(m.body,1,1500)=summary)
         END
       ORDER BY archived_at,id LIMIT 50
-    `).all({owner,since,afterId}) as { id:string; archivedAt:number; title:string; summary:string }[];
+    `).all({owner,since,afterId}) as { id:string; archivedAt:number; title:string; summary:string; link:string|null }[];
   },
 
   threadDigestRows(owner: number, id?: string, view: 'history' | 'detail' = 'history') {

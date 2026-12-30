@@ -394,6 +394,10 @@ export type RozThreadSource = { kind: 'main_message' | 'task_delivery' | 'follow
 export type RozThreadDigest = {
   version: number; archivedAt: number; through: number; status: 'basic' | 'skipped';
   title: string; summary: string; artifacts: Pick<RozArtifact, 'id' | 'title'>[];
+  /** Older archives have only a summary. Discussion excerpts alone are not durable decisions. */
+  conclusionLink?: string;
+  decision?: string;
+  deliveries?: Array<{ eventId: number; taskId: string; link: string; summary: string }>;
 };
 /** Side Chat metadata. Main has no row. Version is only for optimistic writes. */
 export type RozThread = {

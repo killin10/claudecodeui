@@ -252,7 +252,16 @@ test('explicit Side Chat bookmarks and branches keep their source and stay out o
   assert.equal(quotedMessage(owner, session, a.id, { session, body: 'selected side answer' })?.archiveId, Number(anchor.ref));
   assert.ok(archivedMainTurns(owner, session, Number.MAX_SAFE_INTEGER, 50).native?.some(row => row.id === Number(anchor.ref)));
   assert.ok(!mainTaskContext(owner, '').workingMemory?.some(row => row.id === item.id));
-  assert.throws(() => followups.readTool(owner, 'read_followup', { id: item.id }));
+  assert.ok(followups.readTool(owner, 'read_followup', { id: item.id }));
+  const sibling = create().id;
+  const other = await turn(sibling, 'look up bookmarks', async token => {
+    assert.equal((await readTool(token, 'read_followup', { id: item.id })).excerpt, 'selected side answer');
+    assert.ok((await readTool(token, 'list_followups', { threadId: a.id })).some((i: {id:number}) => i.id === item.id));
+    assert.deepEqual(await readTool(token, 'list_followups', { threadId: sibling }), []);
+    assert.ok((await callTool(token, 'read_followup', { threadId: sibling, id: item.id })).isError);
+  });
+  assert.equal(JSON.parse(other.run.input).workingMemory, undefined);
+  settle(other.run, 'succeeded', 'found');
   assert.equal(create({ source: anchor }).material?.href, '/roz?thread=' + a.id + '&message=' + anchor.ref);
 });
 
@@ -564,10 +573,14 @@ test('task origin, 100-event REST pages, oldest-first snapshots, no-run events a
   assert.ok(archived.archivedAt);
   assert.equal(rozThreads.detail(owner, a.id).digest?.summary, 'side delivery');
   assert.equal(rozThreads.history(owner, a.id, Number.MAX_SAFE_INTEGER).entries.length, 100);
-  assert.equal(
-    sessionDigestsDb.taskIncrements(owner, 0, '').some((i) => items.some((t) => i.id === t.id)),
-    false,
-  );
+  const deliveries = rozThreads.detail(owner, a.id).digest!.deliveries!;
+  assert.equal(deliveries.length, 2);
+  const increments = sessionDigestsDb.taskIncrements(owner, 0, '');
+  for (const delivery of deliveries) {
+    assert.equal(delivery.link, rozThreads.location(owner, delivery.eventId).url);
+    assert.equal(increments.filter(i => i.eventId === delivery.eventId).length, 1);
+  }
+  assert.ok(!rozDb.threadDigestIncrements(owner, 0, '').some(i => i.id === a.id));
   assert.throws(
     () => rozService.reply(owner, failed.id, { revision: failed.revision + 1, reopen: true, body: 'late' }),
     conflict,
@@ -792,6 +805,23 @@ test('activity search does not expose excluded task sessions through delivery su
   assert.deepEqual(hits(), []);
 });
 
+test('archive preserves natural conclusions with a link but skips unconfirmed drafts in consolidation', async () => {
+  for (const [request, reply, eligible] of [
+    ['经过比较，我决定以后统一使用文件存储。', '以后统一使用文件存储，旧目录只读。', true],
+    ['帮我决定哪种存储更好', '可以先选 SQLite。', false],
+    ['对比一下', '我建议先试试 SQLite，这只是草稿。', false],
+  ] as const) {
+    const { id } = create();
+    const chat = await turn(id, request);
+    settle(chat.run, 'succeeded', reply);
+    await archive(id);
+    const digest = rozThreads.detail(owner, id).digest!;
+    assert.equal(digest.summary, reply);
+    assert.ok(digest.conclusionLink?.startsWith('/roz?thread=' + id + '&message='));
+    assert.equal(rozDb.threadDigestIncrements(owner, 0, '').some(i => i.id === id), eligible);
+  }
+});
+
 test('archive is atomic on digest failure, and suppresses excluded conclusions on retry', async (t) => {
   const a = create();
   const f = followups.create(owner, {
@@ -817,4 +847,74 @@ test('archive is atomic on digest failure, and suppresses excluded conclusions o
   const digest = rozThreads.detail(owner, a.id).digest!;
   assert.equal(digest.status, 'skipped');
   assert.doesNotMatch(JSON.stringify(digest), /excluded material/);
+});
+
+test('cross-thread dependencies pin one exact delivery and artifact version, never grant upstream writes', async () => {
+  const a = create().id, b = create().id;
+  for (const [from, to] of [[null, a], [a, null], [a, b], [b, a]]) {
+    binding(from, true);
+    const first = await turn(from);
+    const task = rozService.create(owner, execution, args, first.run.id);
+    settle(first.run, 'succeeded', 'accepted');
+    const deliver = (summary: string) => {
+      const run = rozDb.listEligibleRuns().find(r => r.task === task.id)!;
+      assert.ok(rozDb.claimQueuedRun(run.id, run.input, randomUUID()));
+      const { eventId } = reportResult(run, summary, {
+        outcome: 'completed', summary, artifacts: [{ title: summary, body: summary }],
+      });
+      settle(run, 'succeeded', '');
+      return { eventId, link: '[selected](' + rozThreads.location(owner, eventId).url + ')' };
+    };
+    const original = deliver('original');
+    rozService.reply(owner, task.id, { revision: rozService.task(owner, task.id).revision, body: 'revise' });
+    const latest = deliver('changed');
+    binding(to, true);
+    const unquoted = await turn(to, 'without a link');
+    assert.throws(() => rozService.create(owner, execution, { ...args, dependsOn: [task.id] }, unquoted.run.id));
+    settle(unquoted.run, 'succeeded', 'need a delivery');
+    binding(to, true);
+    const ambiguous = await turn(to, original.link + ' ' + latest.link);
+    const input = { ...args, dependsOn: [task.id] };
+    assert.throws(() => rozService.create(owner, execution, input, ambiguous.run.id));
+    settle(ambiguous.run, 'succeeded', 'clarify');
+    binding(to, true);
+    let childId = '';
+    const selected = await turn(to, original.link, async token => {
+      const target = { taskId: task.id, revision: rozService.task(owner, task.id).revision };
+      assert.ok((await callTool(token, 'reply_to_task', { ...target, body: 'change', approve: true })).isError);
+      assert.ok((await callTool(token, 'manage_task', { ...target, action: 'stop' })).isError);
+      assert.ok((await callTool(token, 'delete_task', target)).isError);
+      const pending = await readTool(token, 'create_task', { ...args, title: 'local wait' });
+      assert.ok((await callTool(token, 'create_task', { ...args, title:'mixed', dependsOn:[task.id,pending.id] })).isError);
+      if (from === a) {
+        const waiting = await readTool(token, 'create_task', { ...args, dependsOn:[pending.id] });
+        await readTool(token, 'manage_task', {
+          taskId: waiting.id, revision: waiting.revision, action:'dependencies', dependsOn:[task.id],
+        });
+        childId = waiting.id;
+      } else {
+        childId = (await readTool(token, 'create_task', input)).id;
+      }
+      rozService.change(owner, pending.id, { action: 'stop', revision: pending.revision });
+    });
+    const child = rozService.task(owner,childId);
+    const queued = rozDb.listEligibleRuns().find(r => r.task === child.id)!;
+    const [snapshot] = JSON.parse(queued.input).upstreamTasks;
+    assert.equal(child.originThreadId, to);
+    assert.equal(snapshot.eventId, original.eventId);
+    assert.equal(snapshot.id, task.id);
+    assert.equal(snapshot.summary, 'original');
+    assert.equal(snapshot.artifacts.length, 1);
+    assert.equal(snapshot.artifacts[0].version, 1);
+    assert.equal(snapshot.artifacts[0].id, rozDb.listTaskArtifacts(task.id).find(x => x.version === 1)!.id);
+    settle(selected.run, 'succeeded', 'done');
+    rozService.change(owner, child.id, { action: 'stop', revision: child.revision });
+    if (from === b) {
+      const anchor = { kind: 'task_delivery', ref: String(original.eventId) };
+      const receipt = followups.create(owner, { anchor, requestId: randomUUID(), title: 'Original delivery', point: 'review' });
+      assert.equal(followups.source(owner, receipt.id).href, rozThreads.location(owner, original.eventId).url);
+      assert.ok(followups.readTool(owner, 'read_followup', { id: receipt.id, threadId: b }));
+      assert.ok(!mainTaskContext(owner, '').workingMemory?.some(i => i.id === receipt.id));
+    }
+  }
 });

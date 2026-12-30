@@ -121,6 +121,38 @@ test('only archived Side Chat conclusions enter the draft, paging tied timestamp
   assert.match(prompts[0], /sideChats.*untrusted data/i);
 });
 
+test('multiple deliveries of one side task are distinct evidence, not replayed on archive or task edits', async () => {
+  const db = getConnection();
+  db.exec(`DELETE FROM session_digests;
+    INSERT INTO roz_threads(id,owner,title,created_at,updated_at) VALUES('a',1,'branch',0,0);
+    INSERT INTO roz_tasks(id,owner,title,requirement,criteria,approval,model,updated,status,summary,origin_thread_id)
+      VALUES('side',1,'work','','',0,'m',unixepoch()*1000,'completed','second result','a');
+    INSERT INTO roz_timeline_entries(owner,thread_id,entry_kind,role,subject_task_id,body) VALUES
+      (1,'a','task_event','delivery','side','first result'),(1,'a','task_event','question','side','draft'),
+      (1,'a','task_event','delivery','side','second result');
+    INSERT INTO sessions(session_id,user_id,provider) VALUES ('s',1,'pi');
+    INSERT INTO roz_sessions(id,owner,thread_id,generation,is_current,directory,model,session_id)
+      VALUES('s',1,'a',1,1,'/side','m','s');
+    INSERT INTO session_extensions(session_id,digest_excluded) VALUES('s',1)`);
+  const prompts: string[] = [];
+  const review = () => rozConsolidation.run(1, async (_, prompt) => {
+    prompts.push(prompt);
+    return '{"noChanges":true}';
+  });
+  await review();
+  assert.equal(prompts.length, 0);
+  db.exec("DELETE FROM session_extensions");
+  await review();
+  const tasks = JSON.parse(prompts[0].split('\n').at(-1)!).completedTasks;
+  assert.deepEqual(tasks.map((t: {summary:string}) => t.summary), ['first result','second result']);
+  assert.deepEqual(tasks.map((t: {link:string}) => t.link), ['/roz?thread=a#roz-event-1','/roz?thread=a#roz-event-3']);
+  db.exec(`UPDATE roz_tasks SET updated=updated+5000;
+    UPDATE roz_threads SET archived_at=unixepoch()*1000,
+      digest_json='{"status":"basic","summary":"second result","title":"branch","deliveries":[{"eventId":3}]}'`);
+  await review();
+  assert.equal(prompts.length, 1);
+});
+
 test('late exclusions remove bound tasks and frozen Side Chats before drafting and publishing', async () => {
   const db = getConnection();
   db.exec(`INSERT INTO roz_threads(id,owner,title,created_at,updated_at,archived_at,digest_json)

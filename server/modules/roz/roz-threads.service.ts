@@ -75,7 +75,7 @@ function selected(owner: number, source: RozThreadSource | null) {
     excerpt,
     taskId: task?.id,
     artifacts,
-    href: kind === 'task_delivery' ? '/roz#roz-event-' + ref : `/roz?${'threadId' in row && row.threadId ? 'thread=' + row.threadId + '&' : ''}message=${ref}`,
+    href: kind === 'task_delivery' ? location(owner, Number(ref)).url : `/roz?${'threadId' in row && row.threadId ? 'thread=' + row.threadId + '&' : ''}message=${ref}`,
   };
 }
 
@@ -137,13 +137,27 @@ function detail(owner: number, id: string): RozThreadDetail {
   return { ...row, material: selected(owner, row.source) ?? null, digest };
 }
 
+// This only selects evidence for the consolidation model, never authorization. Reject ambiguous
+// requests and quoted examples rather than promoting an assistant's interpretation of them.
+function decisionText(request: string) {
+  if (/草稿|待定|未确认|还没|暂不|如果|建议|考虑|帮我|[?？`“”「」>]|\b(?:draft|if|maybe|not|propos\w*)\b/i.test(request)) return;
+  return request.split(/[。！!\n]/).map(s => s.trim()).find(sentence =>
+    /我(?:们)?(?:已)?决定|最终(?:确定|决定)|确定用|确认采用|以后统一|就按.+执行|\b(?:we decided|I decided|from now on|confirmed decision)\b/i.test(sentence));
+}
+
 function digestFor(owner: number, row: RozThread, now: number): RozThreadDigest {
-  const { through, body, artifacts, skipped } = rozDb.threadConclusion(
+  const { through, deliveries, artifacts, replies, skipped } = rozDb.threadConclusion(
     owner,
     row.id,
     rozService.preferences(owner).digest!.includeTaskSessions,
   );
   const safe = followups.sourceText;
+  // Preserve a natural-language answer for navigation. Only explicit user decisions, never the
+  // assistant's prose or an archive click, are independent evidence for memory consolidation.
+  const reply = replies.find(({body}) => !/^(?:ok|sure|thanks|你好|好的|谢谢|收到|不客气)[!！。 .]*$/i.test(body.trim()));
+  const decision = reply && decisionText(reply.request);
+  const latest = deliveries[0];
+  const body = reply && (!latest || reply.id > latest.eventId) ? reply.body : latest?.body ?? '';
   return {
     version: row.version + 1,
     archivedAt: now,
@@ -151,7 +165,12 @@ function digestFor(owner: number, row: RozThread, now: number): RozThreadDigest 
     status: skipped ? 'skipped' : 'basic',
     title: safe(row.title),
     summary: skipped ? '' : safe(body).slice(0, 1500) || '未形成结论',
-    artifacts: artifacts.map((a) => ({ ...a, title: safe(a.title) })),
+    ...(reply && {conclusionLink:'/roz?thread='+row.id+'&message='+reply.id}),
+    ...(decision && {decision:safe(decision).slice(0,1500)}),
+    deliveries: deliveries.map(({eventId,taskId,body}) => ({
+      eventId,taskId,link:'/roz?thread='+row.id+'#roz-event-'+eventId,summary:safe(body).slice(0,1500),
+    })),
+    artifacts: artifacts.map((a) => ({ ...a, title: safe(a.title).slice(0,128) })),
   };
 }
 
