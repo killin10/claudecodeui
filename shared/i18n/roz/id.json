@@ -470,6 +470,8 @@
   "needIssue": "Masalah",
   "nextNeed": "Berikutnya",
   "viewCode": "Lihat perubahan kode",
+  "expandReview": "Perluas ke halaman penuh",
+  "restoreReview": "Pulihkan panel samping",
   "codeChanges": "Perubahan kode",
   "notGit": "Direktori tugas bukan bagian repositori Git.",
   "diffClean": "Semua perubahan sudah di-commit. Pohon kerja bersih (HEAD {{sha}}).",

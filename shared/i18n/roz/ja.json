@@ -470,6 +470,8 @@
   "needIssue": "異常",
   "nextNeed": "次へ",
   "viewCode": "コード変更を表示",
+  "expandReview": "ページ全体に拡大",
+  "restoreReview": "サイドバーに戻す",
   "codeChanges": "コード変更",
   "notGit": "タスクのディレクトリは Git リポジトリではありません。",
   "diffClean": "コミット済みで作業ツリーに変更はありません（HEAD {{sha}}）",

@@ -470,6 +470,8 @@
   "needIssue": "异常",
   "nextNeed": "下一条",
   "viewCode": "查看代码改动",
+  "expandReview": "全页展开",
+  "restoreReview": "恢复侧栏",
   "codeChanges": "代码改动",
   "notGit": "任务目录不在 Git 仓库中。",
   "diffClean": "当前工作区已提交且干净（HEAD {{sha}}）",

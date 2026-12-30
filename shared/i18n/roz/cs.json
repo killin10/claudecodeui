@@ -470,6 +470,8 @@
   "needIssue": "Chyby",
   "nextNeed": "Další",
   "viewCode": "Zobrazit změny kódu",
+  "expandReview": "Rozbalit na celou stránku",
+  "restoreReview": "Obnovit postranní panel",
   "codeChanges": "Změny kódu",
   "notGit": "Složka úlohy není v repozitáři Git.",
   "diffClean": "Všechny změny jsou zapsány. Pracovní strom je čistý (HEAD {{sha}}).",

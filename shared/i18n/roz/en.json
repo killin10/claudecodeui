@@ -470,6 +470,8 @@
   "needIssue": "Issues",
   "nextNeed": "Next",
   "viewCode": "View code changes",
+  "expandReview": "Expand to full page",
+  "restoreReview": "Restore sidebar",
   "codeChanges": "Code changes",
   "notGit": "Task directory is not a Git repository.",
   "diffClean": "All changes committed. Working tree clean (HEAD {{sha}}).",

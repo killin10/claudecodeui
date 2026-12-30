@@ -164,7 +164,7 @@ export function ReviewBlock({ anchor, title, children }: { anchor: string; title
   const { t } = useTranslation('roz');
   const block = useRef<HTMLDivElement>(null);
   // Hold only the transient selection action, not a persistent DOM range.
-  const [selection, select] = useState<{ quote: string; left: number; top: number }>();
+  const [selection, select] = useState<{ quote: string; left: number; top: number; portal: HTMLElement }>();
   useEffect(() => {
     if (!selection) return;
     const hide = () => select(undefined);
@@ -196,7 +196,10 @@ export function ReviewBlock({ anchor, title, children }: { anchor: string; title
     if (closest(range.startContainer) !== block.current || closest(range.endContainer) !== block.current) return;
     if (range.cloneContents().querySelector('.roz-note, .roz-add-note')) return;
     const rect = range.getBoundingClientRect();
-    select({ quote: sel.toString(), left: Math.max(8, Math.min(innerWidth - 200, rect.left)), top: rect.top > 46 ? rect.top - 40 : rect.bottom + 5 });
+    // Only the top-layer dialog makes body inert. In the split, avoid ancestor layout containment.
+    const portal = block.current?.closest<HTMLDialogElement>('dialog[aria-modal="true"]') ?? document.body;
+    select({ quote: sel.toString(), portal, left: Math.max(8, Math.min(innerWidth - 200, rect.left)),
+      top: rect.top > 46 ? rect.top - 40 : rect.bottom + 5 });
   }
   function begin(quote?: string) {
     const node = block.current!;
@@ -219,7 +222,7 @@ export function ReviewBlock({ anchor, title, children }: { anchor: string; title
     <div ref={block} data-note-body onMouseUp={selected}>{children}</div>
     {selection && createPortal(<button type="button" data-quote-note className="not-prose fixed z-[110] flex select-none items-center gap-1 rounded-lg border border-primary/30 bg-card px-2 py-1.5 text-xs text-primary shadow-lg"
       style={{ left: selection.left, top: selection.top }} onMouseDown={e => e.preventDefault()}
-      onClick={() => { window.getSelection()?.removeAllRanges(); begin(selection.quote); }}><Plus size={15} />{t('quoteNote')}</button>, document.body)}
+      onClick={() => { window.getSelection()?.removeAllRanges(); begin(selection.quote); }}><Plus size={15} />{t('quoteNote')}</button>, selection.portal)}
     <Cards anchor={anchor} />
   </div>;
 }

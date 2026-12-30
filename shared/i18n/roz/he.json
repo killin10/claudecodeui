@@ -470,6 +470,8 @@
   "needIssue": "תקלות",
   "nextNeed": "הבא",
   "viewCode": "הצגת שינויים בקוד",
+  "expandReview": "הרחבה לעמוד מלא",
+  "restoreReview": "שחזור סרגל הצד",
   "codeChanges": "שינויים בקוד",
   "notGit": "תיקיית המשימה אינה במאגר Git.",
   "diffClean": "כל השינויים נשמרו. עץ העבודה נקי (HEAD {{sha}}).",

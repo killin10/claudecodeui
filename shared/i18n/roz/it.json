@@ -470,6 +470,8 @@
   "needIssue": "Errori",
   "nextNeed": "Avanti",
   "viewCode": "Vedi modifiche al codice",
+  "expandReview": "Espandi a pagina intera",
+  "restoreReview": "Ripristina barra laterale",
   "codeChanges": "Modifiche al codice",
   "notGit": "La cartella dell’attività non fa parte di un repository Git.",
   "diffClean": "Tutte le modifiche sono state registrate. Albero di lavoro pulito (HEAD {{sha}}).",

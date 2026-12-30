@@ -470,6 +470,8 @@
   "needIssue": "Erros",
   "nextNeed": "Próximo",
   "viewCode": "Ver alterações de código",
+  "expandReview": "Expandir para a página inteira",
+  "restoreReview": "Restaurar barra lateral",
   "codeChanges": "Alterações de código",
   "notGit": "O diretório da tarefa não pertence a um repositório Git.",
   "diffClean": "Todas as alterações foram confirmadas. Árvore de trabalho limpa (HEAD {{sha}}).",

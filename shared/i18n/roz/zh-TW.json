@@ -470,6 +470,8 @@
   "needIssue": "異常",
   "nextNeed": "下一則",
   "viewCode": "檢視程式碼變更",
+  "expandReview": "全頁展開",
+  "restoreReview": "還原側欄",
   "codeChanges": "程式碼變更",
   "notGit": "任務目錄不在 Git 儲存庫中。",
   "diffClean": "目前工作區已提交且乾淨（HEAD {{sha}}）",

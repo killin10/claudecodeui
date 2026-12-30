@@ -470,6 +470,8 @@
   "needIssue": "Probleme",
   "nextNeed": "Weiter",
   "viewCode": "Codeänderungen anzeigen",
+  "expandReview": "Auf ganze Seite erweitern",
+  "restoreReview": "Seitenleiste wiederherstellen",
   "codeChanges": "Codeänderungen",
   "notGit": "Das Aufgabenverzeichnis ist kein Git-Repository.",
   "diffClean": "Alle Änderungen eingecheckt. Arbeitsverzeichnis sauber (HEAD {{sha}}).",

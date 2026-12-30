@@ -1,9 +1,11 @@
 import { fireEvent, render, within } from '@testing-library/react';
+import { useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/modules/i18n';
+import { RozWorkspaceContext } from '@/modules/roz/context/RozWorkspaceContext';
 import { NeedsInput } from '@/modules/roz/NeedsInput';
 import { RozTaskEventCard, replaceRozTaskReplyPrefix } from '@/modules/roz/RozTaskEventCard';
 import { api } from '@/shared/api';
@@ -25,6 +27,128 @@ beforeEach(async () => {
   vi.spyOn(api.roz, 'taskDetail').mockImplementation(async () => Response.json({ artifacts: [{ id: 'doc', body }] }));
 });
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear(); });
+
+function SplitCard() {
+  // Mirror the workspace's portal target and single active card.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // Opening a card creates the slot before its content can mount.
+  const [id, select] = useState<string>();
+  return <RozWorkspaceContext.Provider value={{ toolbar: null, selected: null, unread: false,
+    panelKey: 'main', explicitOpen: false, close: vi.fn(), review: { slot, id, select } }}>
+    <RozTaskEventCard event={event} onReply={reply} />
+    {id && <aside ref={setSlot} />}
+  </RozWorkspaceContext.Provider>;
+}
+
+it('keeps the selection action in viewport coordinates and only portals into the expanded dialog', async () => {
+  const view = render(<I18nextProvider i18n={zh}><MemoryRouter><SplitCard /></MemoryRouter></I18nextProvider>);
+  fireEvent.click(view.getByTitle('Design'));
+  const bold = await view.findByText('内容');
+  const checkAction = (parent: HTMLElement) => {
+    const range = document.createRange();
+    range.selectNodeContents(bold);
+    range.getBoundingClientRect = () => new DOMRect(620, 150, 60, 25);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.mouseUp(bold);
+    const button = view.getByText('批注所选内容');
+    expect(button.parentElement === parent).toBe(true);
+    expect([button.style.left, button.style.top]).toEqual(['620px', '110px']);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(view.queryByText('批注所选内容')).toBeNull();
+  };
+  checkAction(document.body);
+  fireEvent.click(view.getByTitle('全页展开'));
+  checkAction(view.getByRole('dialog'));
+  expect(view.getByTitle('恢复侧栏')).toBeTruthy();
+  fireEvent.click(view.getByTitle('恢复侧栏'));
+  checkAction(document.body);
+});
+
+it('ignores a click retargeted to the dialog after dragging text onto its backdrop', async () => {
+  const view = render(<I18nextProvider i18n={zh}><MemoryRouter><SplitCard /></MemoryRouter></I18nextProvider>);
+  fireEvent.click(view.getByTitle('Design'));
+  const bold = await view.findByText('内容');
+  fireEvent.click(view.getByTitle('全页展开'));
+  const dialog = view.getByRole('dialog');
+  fireEvent.pointerDown(bold);
+  fireEvent.pointerUp(dialog);
+  fireEvent.click(dialog);
+  expect(dialog.getAttribute('aria-modal')).toBe('true');
+  fireEvent.pointerDown(dialog);
+  fireEvent.pointerUp(dialog);
+  fireEvent.click(dialog);
+  expect(dialog.getAttribute('aria-modal')).toBe('false');
+});
+
+it('expands the workspace in place, preserves drafts and the selected patch, and only fills on confirmation', async () => {
+  const diff = vi.spyOn(api.roz, 'taskDiff').mockResolvedValue(Response.json({ status: 'ok', repo: '/repo', files: [
+    { path: 'a.ts', added: 1, removed: 0, patch: '@@ -0,0 +1 @@\n+first' },
+    { path: 'b.ts', added: 1, removed: 0, patch: '@@ -0,0 +2 @@\n+second' },
+  ] }));
+  const view = render(<I18nextProvider i18n={zh}><MemoryRouter><SplitCard /></MemoryRouter></I18nextProvider>);
+  fireEvent.click(view.getByTitle('Design'));
+  await view.findByText('内容');
+  const article = view.getByRole('article');
+  article.scrollTop = 230;
+  // Reflow moves the visible block up by 80px in the wider layout.
+  const table = view.getByRole('table').parentElement!;
+  // Simulate a browser clamping the table to its new right edge on expansion.
+  let left = 320;
+  Object.defineProperty(table, 'scrollLeft', {
+    get: () => { if (article.closest('[aria-modal="true"]')) left = 0; return left; },
+    set: (value: number) => { left = value; },
+  });
+  const block = article.querySelector('.roz-review-block')!;
+  vi.spyOn(block, 'getBoundingClientRect').mockImplementation(() =>
+    new DOMRect(0, (article.closest('[aria-modal="true"]') ? 150 : 230) - article.scrollTop, 300, 50));
+  fireEvent.click(view.getByTitle('全页展开'));
+  expect(view.getByRole('dialog', { name: 'Design' }).contains(article)).toBe(true);
+  expect(article.scrollTop).toBe(150);
+  expect(table.scrollLeft).toBe(0);
+  fireEvent.click(view.getAllByLabelText('添加批注')[1]);
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: '补充背景' } });
+  fireEvent.click(view.getByTitle('恢复侧栏'));
+  expect(view.getByRole('article')).toBe(article);
+  expect(article.scrollTop).toBe(230);
+  expect(table.scrollLeft).toBe(320);
+  expect(view.getByDisplayValue('补充背景')).toBeTruthy();
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByTitle('全页展开'));
+  fireEvent.click(view.getByText('代码改动'));
+  fireEvent.click(await view.findByTitle('b.ts'));
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(view.getByRole('dialog').getAttribute('aria-modal')).toBe('false');
+  expect(view.getByTitle('b.ts').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(view.getByTitle('全页展开'));
+  fireEvent.click(view.getByLabelText('添加批注 · +2'));
+  fireEvent.change(view.getByLabelText('批注内容'), { target: { value: '修改命名' } });
+  fireEvent.click(view.getByText('暂存批注'));
+  fireEvent.click(view.getByText('预览并填入回复框'));
+  expect(reply).not.toHaveBeenCalled();
+  fireEvent.click(view.getByText('填入回复框'));
+  expect(view.queryByRole('complementary')).toBeNull();
+  expect(reply).toHaveBeenCalledTimes(1);
+  expect(reply).toHaveBeenCalledWith(51, 'Task', expect.stringMatching(/补充背景[\s\S]+b.ts:2[\s\S]+修改命名/));
+  expect(diff).toHaveBeenCalledTimes(1);
+});
+
+it('restores the standalone drawer before dismissing it on Escape or backdrop click', async () => {
+  const view = card();
+  fireEvent.click(view.getByTitle('Design'));
+  await view.findByText('内容');
+  const drawer = view.getByRole('dialog');
+  for (const dismiss of [() => fireEvent.keyDown(document, { key: 'Escape' }), () => fireEvent.click(drawer.previousElementSibling!)]) {
+    fireEvent.click(view.getByLabelText('全页展开'));
+    expect(view.getByLabelText('恢复侧栏')).toBeTruthy();
+    dismiss();
+    expect(view.getByRole('dialog')).toBe(drawer);
+  }
+  fireEvent.click(drawer.previousElementSibling!);
+  expect(view.queryByRole('dialog')).toBeNull();
+  expect(api.roz.taskDetail).toHaveBeenCalledTimes(1);
+});
 
 it('keeps native selection, dismisses on Escape and can revert a quote to its block', async () => {
   const view = card();

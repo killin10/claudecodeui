@@ -470,6 +470,8 @@
   "needIssue": "Hatalar",
   "nextNeed": "Sonraki",
   "viewCode": "Kod değişikliklerini göster",
+  "expandReview": "Tam sayfaya genişlet",
+  "restoreReview": "Kenar çubuğunu geri yükle",
   "codeChanges": "Kod değişiklikleri",
   "notGit": "Görev dizini bir Git deposunda değil.",
   "diffClean": "Tüm değişiklikler kaydedildi. Çalışma ağacı temiz (HEAD {{sha}}).",

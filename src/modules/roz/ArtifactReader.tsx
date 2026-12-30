@@ -1,5 +1,5 @@
-import { Check, Copy, FilePenLine, FileText, GitCompareArrows, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { Check, Copy, FilePenLine, FileText, GitCompareArrows, Maximize2, Minimize2, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -23,6 +23,7 @@ type ReaderProps = {
   onFill?: (markdown: string) => void;
 };
 
+const EXPANDED_PANEL = 'roz-review-expanded inset-0 m-auto h-dvh w-full md:h-[94dvh] md:w-[min(96vw,90rem)]';
 const action = 'inline-flex shrink-0 items-center gap-1.5 rounded-lg p-2.5 text-sm hover:bg-accent disabled:opacity-50';
 const tab = 'flex shrink-0 items-center gap-1 border-b-2 border-transparent px-2 py-4 text-sm text-muted-foreground aria-pressed:border-primary aria-pressed:text-primary';
 
@@ -76,6 +77,27 @@ function Document({ artifact, taskId, deleted, onFileOpen, close }: ReaderProps 
   </article>;
 }
 
+// Widening a table can clamp scrollLeft, even to zero. Restore only if the reader hasn't scrolled since.
+const clippedColumns = new WeakMap<Element, { before: number; after: number }>();
+
+function captureReadingPosition(pane: Element) {
+  const columns = Array.from(pane.querySelectorAll('.overflow-x-auto'), el => ({ el, left: el.scrollLeft }));
+  // Anchor to content rather than pixels because earlier paragraphs or patch lines may rewrap.
+  const top = pane.getBoundingClientRect().top;
+  const blocks = pane.querySelectorAll('.task-markdown > :not(ul,ol), .task-markdown li, .roz-diff-line, .roz-note');
+  const anchor = pane.scrollTop ? Array.from(blocks).find(block => block.getBoundingClientRect().bottom > top) : null;
+  const offset = anchor ? anchor.getBoundingClientRect().top - top : 0;
+  return () => {
+    if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top - offset;
+    for (const { el, left } of columns) {
+      const clipped = clippedColumns.get(el);
+      if (clipped?.after === left) el.scrollLeft = clipped.before;
+      if (Math.abs(el.scrollLeft) < Math.abs(left)) clippedColumns.set(el, { before: left, after: el.scrollLeft });
+      else clippedColumns.delete(el);
+    }
+  };
+}
+
 /** Event cards and task details share the same review surface. On wide chats the existing workspace hosts a live split. */
 export function ArtifactReader(props: ReaderProps) {
   const { taskId, artifacts, deleted, showDiff, diffOnly, onFill } = props;
@@ -86,30 +108,63 @@ export function ArtifactReader(props: ReaderProps) {
   const [selected, select] = useState('');
   // A previous split selection must not reopen as a modal on resize or navigation.
   const [modal, setModal] = useState(false);
+  // Resize the existing reader instead of moving its portal and remounting the editor and patch.
+  const [expanded, setExpanded] = useState(false);
+  const split = useRef<HTMLDialogElement>(null);
+  // A text drag ending on the backdrop also dispatches a click on the dialog.
+  const pressedBackdrop = useRef(false);
+  const header = useRef<HTMLElement>(null);
+  const restorePosition = useRef<() => void>();
   const open = review ? review.id === id : modal;
+  const toggleLabel = t(expanded ? 'restoreReview' : 'expandReview');
   const artifact = artifacts.find(item => item.id === selected);
   const diff = showDiff && !deleted;
-  function close() { setModal(false); review?.select(); }
+  function resize(next: boolean) {
+    // The document or patch immediately follows the shared header.
+    const pane = header.current?.nextElementSibling;
+    if (pane) restorePosition.current = captureReadingPosition(pane);
+    setExpanded(next);
+  }
+  function close() { setExpanded(false); setModal(false); review?.select(); }
+  function dismiss() { if (expanded) resize(false); else close(); }
   function show(key: string) {
     // A second card trigger can also switch this split while the tab buttons are disabled.
     const editor = (review?.slot ?? document).querySelector<HTMLTextAreaElement>('[data-roz-editor]');
     if (editor) { editor.focus(); return; }
+    if (!open) setExpanded(false);
     select(key);
     if (review) review.select(id);
     else setModal(true);
   }
+  useLayoutEffect(() => {
+    const panel = split.current;
+    if (!expanded || !panel?.showModal) return;
+    // Promote the inline dialog to the browser's top layer without changing its DOM subtree.
+    panel.close();
+    panel.showModal();
+    return () => { panel.close(); panel.open = true; };
+  }, [expanded]);
+  useLayoutEffect(() => {
+    restorePosition.current?.();
+    restorePosition.current = undefined;
+  }, [expanded]);
   useEffect(() => {
     if (!open || !review) return;
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') review.select(); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (expanded) resize(false);
+      else review.select();
+    };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [open, review]);
+  }, [open, review, expanded]);
   if (!diff && !artifacts.length) return null;
   const content = open && <ReviewNotes key={taskId} taskId={taskId} onFill={onFill && (markdown => {
     close();
     onFill(markdown);
   })}>{editing => <>
-    <header className="flex shrink-0 items-center gap-2 border-b bg-muted/25 px-2 pt-[env(safe-area-inset-top)] md:px-4">
+    <header ref={header} className="flex shrink-0 items-center gap-2 border-b bg-muted/25 px-2 pt-[env(safe-area-inset-top)] md:px-4">
       <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
         {artifacts.map(item => <button type="button" key={item.id} className={tab} disabled={editing} aria-pressed={selected === item.id} onClick={() => select(item.id)}>
           <FileText size={16} /><span className="max-w-48 truncate" title={item.title}>{item.title}</span>
@@ -118,6 +173,10 @@ export function ArtifactReader(props: ReaderProps) {
           <GitCompareArrows size={16} />{t('codeChanges')}
         </button>}
       </nav>
+      <button type="button" className={action} title={toggleLabel} aria-label={toggleLabel} aria-expanded={expanded}
+        onClick={() => resize(!expanded)}>
+        {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+      </button>
       <button type="button" className={action} aria-label={t('common:buttons.close')} onClick={close}><X size={19} /></button>
     </header>
     {artifact ? <Document {...props} key={artifact.id} artifact={artifact} close={close} />
@@ -138,9 +197,23 @@ export function ArtifactReader(props: ReaderProps) {
       className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-2.5 py-2 font-medium hover:bg-accent aria-pressed:bg-primary/10">
       <GitCompareArrows size={16} className="text-primary" />{t('viewCode')}
     </button>}
-    {review ? review.slot && content && createPortal(content, review.slot) : <Dialog open={open} onOpenChange={close}>
+    {review ? review.slot && content && createPortal(
+      <dialog ref={split} open aria-label={artifact?.title ?? t('codeChanges')} aria-modal={expanded}
+        className={`flex max-h-none max-w-none flex-col overflow-hidden bg-card p-0 text-foreground ${expanded
+          ? `${EXPANDED_PANEL} fixed rounded-xl border shadow-xl backdrop:bg-black/35 backdrop:backdrop-blur-sm`
+          : 'static m-0 min-h-0 w-full flex-1 border-0'}`}
+        onCancel={e => { if (e.target === e.currentTarget) e.preventDefault(); }}
+        onPointerDownCapture={e => { pressedBackdrop.current = e.target === e.currentTarget; }}
+        onClick={e => {
+          if (expanded && pressedBackdrop.current && e.target === e.currentTarget) resize(false);
+        }}>
+        {content}
+      </dialog>, review.slot) : <Dialog open={open} onOpenChange={dismiss}>
       <DialogContent aria-label={artifact?.title ?? t('codeChanges')} data-quote-ignore="true" wrapperClassName="z-[100]"
-        className="left-auto right-0 top-0 flex h-dvh max-w-none translate-x-0 translate-y-0 transform-none flex-col overflow-hidden rounded-none border-0 bg-card md:w-[min(94vw,60rem)]">
+        animationClassName=""
+        className={`flex max-w-none translate-x-0 translate-y-0 transform-none flex-col overflow-hidden bg-card ${expanded
+          ? `${EXPANDED_PANEL} max-md:rounded-none max-md:border-0`
+          : 'left-auto right-0 top-0 h-dvh w-[min(94vw,60rem)] rounded-none border-0'}`}>
         {content}
       </DialogContent>
     </Dialog>}
